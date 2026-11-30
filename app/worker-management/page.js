@@ -42,6 +42,7 @@ import PageHeader from '../../components/PageHeader';
 import ListTruncationNotice from '../../components/ListTruncationNotice';
 import MobileListCard, { MobileCardField } from '../../components/MobileListCard';
 import WorkerEditModal from '../../components/WorkerEditModal';
+import WorkerDeviceHealth from '../../components/WorkerDeviceHealth';
 import WorkerEquipmentAccessFields from '../../components/WorkerEquipmentAccessFields';
 import { useWorkerMesSync } from '../../hooks/useWorkerMesSync';
 
@@ -1070,6 +1071,7 @@ export default function WorkerManagementPage() {
       />
 
       <div className="space-y-6 p-4 md:p-8">
+        <WorkerDeviceHealth names={everyNames} />
         {(mes.error || mes.count > 0) && (
           <section aria-live="polite" className="space-y-2 rounded-xl border border-warn/30 bg-warnSoft px-4 py-3 text-sm">
             <div className="flex flex-wrap items-center justify-between gap-2">
