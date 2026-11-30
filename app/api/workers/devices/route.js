@@ -18,8 +18,13 @@ export async function GET(request) {
         .eq('company_id',companyId).eq('id',id).maybeSingle();
       return error ? dbFailure() : data || fail('기기를 찾지 못했습니다.',404);
     }
-    const policies = await supabase.from('inspection_device_policy').select('platform,min_version').eq('company_id',companyId);
-    if (policies.error) return dbFailure();
+    const now = new Date().toISOString();
+    const [policies, releases] = await Promise.all([
+      supabase.from('inspection_device_policy').select('platform,min_version,install_version').eq('company_id',companyId),
+      supabase.from('inspection_verified_install').select('platform,native_version,native_build,install_url,field_install_verified_at,valid_until')
+        .eq('company_id',companyId).lte('verified_at',now).gt('valid_until',now).order('verified_at',{ascending:false}),
+    ]);
+    if (policies.error || releases.error) return dbFailure();
     const devices = [];
     let cursor;
     do {
@@ -30,7 +35,11 @@ export async function GET(request) {
       devices.push(...data.map(({pending,...rest}) => ({...rest,requested:Boolean(pending)})));
       cursor = data.length === 250 ? data[data.length-1].id : null;
     } while (cursor);
-    return {devices,policies:Object.fromEntries(policies.data.map(p => [p.platform,p.min_version]))};
+    const targets = releases.data.map(r => ({...r,eligible:!!r.field_install_verified_at && Date.parse(r.field_install_verified_at)<=Date.parse(now)}));
+    const effective = policies.data.filter(p => targets.some(r => r.eligible &&
+      r.platform === p.platform && r.native_version === p.install_version));
+    return {devices, policies:Object.fromEntries(effective.map(p => [p.platform,p.min_version])),
+      configured:Object.fromEntries(policies.data.map(p => [p.platform,p])), releases:targets};
   });
 }
 
@@ -50,10 +59,11 @@ export async function POST(request) {
     }
     if (input?.action === 'policy' && validPolicy(input)) {
       const {data,error} = await supabase.from('inspection_device_policy')
-        .upsert({company_id:companyId,platform:input.platform,min_version:input.minVersion},{onConflict:'company_id,platform'})
-        .select('min_version').single();
-      return error || data?.min_version !== input.minVersion ? dbFailure() : {ok:true};
+        .upsert({company_id:companyId,platform:input.platform,min_version:input.minVersion,install_version:input.installVersion},
+          {onConflict:'company_id,platform'}).select('min_version,install_version').single();
+      if (['23503','23514'].includes(error?.code)) return fail('이 플랫폼의 검증된 설치 버전과 유효 기간을 확인해주세요.',409);
+      return error || data?.min_version !== input.minVersion || data?.install_version !== input.installVersion ? dbFailure() : {ok:true};
     }
-    return fail('기기 또는 설치 가능한 스토어 버전 확인이 필요합니다.',400);
+    return fail('최소 버전은 검증된 설치 버전을 넘을 수 없습니다.',400);
   });
 }

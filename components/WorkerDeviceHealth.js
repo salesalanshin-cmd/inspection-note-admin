@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
-import { belowMinimum, workerDeviceRows } from '../lib/inspection/deviceHealth';
+import { belowMinimum, validPolicy, workerDeviceRows } from '../lib/inspection/deviceHealth';
 
 const api = '/api/workers/devices';
 const button = 'rounded border border-border px-2 py-1 text-sm hover:bg-surface2 disabled:opacity-50';
@@ -23,21 +23,32 @@ async function call(path = '', body, signal) {
   return data;
 }
 
-function Minimum({platform, current, save, busy}) {
-  const [value,setValue] = useState(current || '');
-  const [verified,setVerified] = useState(false);
-  useEffect(() => {setValue(current || ''); setVerified(false);},[current]);
+function Minimum({platform, current, releases, save, busy}) {
+  const initial = current?.min_version || '', initialTarget = current?.install_version || '';
+  const [value,setValue] = useState(initial);
+  const [target,setTarget] = useState(initialTarget);
+  const records = releases.filter(r => r.platform===platform);
+  const valid = records.filter(r => r.eligible);
+  const chosen = valid.find(r => r.native_version===target);
+  const payload = {action:'policy',platform,minVersion:value || null,installVersion:value ? target : null};
+  const enabled = validPolicy(payload) && (!value || chosen) &&
+    (value!==initial || (value && target!==initialTarget));
+  useEffect(() => {setValue(initial);setTarget(initialTarget);},[initial,initialTarget]);
   return <form className="flex flex-wrap items-center gap-2" onSubmit={e => {
     e.preventDefault();
-    save({action:'policy',platform,minVersion:value || null,storeVerified:verified});
+    if (enabled && !busy) save(payload);
   }}>
     <label className="flex items-center gap-2"><b>{os[platform]}</b> 최소 버전
       <input className="w-24 rounded border border-border bg-surface px-2 py-1" value={value} placeholder="미설정"
         pattern="[0-9]{1,6}([.][0-9]{1,6}){0,3}" maxLength={27}
-        onChange={e => {setValue(e.target.value.trim());setVerified(false);}}/></label>
-    {value && value !== current && <label className="flex items-center gap-1"><input type="checkbox" checked={verified}
-      onChange={e => setVerified(e.target.checked)}/> 해당 스토어에서 이 버전 설치 확인</label>}
-    <button className={button} disabled={busy || value === (current || '') || (!!value && !verified)}>저장</button>
+        disabled={!valid.length && !initial} onChange={e => setValue(e.target.value.trim())}/></label>
+    {valid.length ? <label>설치 대상 <select className={button} value={chosen ? target : ''} onChange={e => setTarget(e.target.value)}>
+      <option value="">선택</option>{valid.map(r => <option key={r.native_version}>{r.native_version}</option>)}
+    </select></label> : <span className="text-muted">검증된 설치 경로 없음 · 차단 해제</span>}
+    {chosen && <a className="underline" href={chosen.install_url} target="_blank" rel="noreferrer">설치 경로 · {stamp(chosen.valid_until)}까지</a>}
+    {records.filter(r => !r.eligible).map(r => <span key={r.native_version} className="text-muted">
+      {r.native_version} ({r.native_build}) · 현장 설치 미검증</span>)}
+    <button className={button} disabled={busy || !enabled}>저장</button>
   </form>;
 }
 
@@ -123,7 +134,7 @@ export default function WorkerDeviceHealth({names}) {
           {!devices.length && <div className="py-2">작업자 또는 보고한 기기가 없습니다.</div>}
         </div>
         <details className="space-y-2"><summary className="cursor-pointer font-semibold">최소 네이티브 버전 관리</summary>
-          {['ios','android'].map(p => <Minimum key={p} platform={p} current={state.policies[p]} save={save} busy={busy}/>)}
+          {['ios','android'].map(p => <Minimum key={p} platform={p} current={state.configured[p]} releases={state.releases} save={save} busy={busy}/>)}
         </details>
       </>}
     </>}
