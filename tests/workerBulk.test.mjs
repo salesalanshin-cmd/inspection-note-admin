@@ -7,6 +7,7 @@ import {
   buildRestorePatch,
   classifyWorkerImport,
   matchesOrganizationFilter,
+  nationalityOptions,
   organizationOptions,
   parseWorkerPaste,
 } from '../lib/workerBulk.js';
@@ -103,7 +104,7 @@ describe('classifyWorkerImport', () => {
   });
 
   it('복원할 때 지원하는 언어를 선택한 경우에만 기존 사용 언어를 변경한다', () => {
-    for (const lang of ['ko', 'km', 'uz', 'ne', 'kk', 'id']) {
+    for (const lang of ['ko', 'km', 'uz', 'ne', 'kk', 'id', 'si']) {
       assert.deepEqual(buildRestorePatch({ lang }), { removed: false, lang });
     }
     for (const lang of [undefined, '', 'unsupported']) {
@@ -145,7 +146,9 @@ describe('buildNewWorkerRow', () => {
   });
 
   it('국적과 별도로 선택한 사용 언어를 저장한다', () => {
-    for (const lang of ['ko', 'en', 'vi', 'th', 'km', 'uz', 'ne', 'kk', 'id']) {
+    assert.ok(nationalityOptions([]).includes('스리랑카'));
+    assert.equal(buildNewWorkerRow({ name: '신규자', nationality: '스리랑카' }, 'company-1').lang, 'ko');
+    for (const lang of ['ko', 'en', 'vi', 'th', 'km', 'uz', 'ne', 'kk', 'id', 'si']) {
       const row = buildNewWorkerRow({ name: '신규자', nationality: '베트남', lang }, 'company-1');
       assert.equal(row.nationality, '베트남');
       assert.equal(row.lang, lang);

@@ -25,6 +25,7 @@ const NATIONALITY_PRESETS = [
   '네팔',
   '인도네시아',
   '중국',
+  '스리랑카',
 ];
 
 function shiftLabel(defaultShift) {
