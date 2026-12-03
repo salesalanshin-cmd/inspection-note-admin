@@ -10,6 +10,7 @@ import {
   ScanLine, Search, Trash2, TriangleAlert, UserRound, Users, Wrench, X,
 } from 'lucide-react';
 import { fetchWaitManagerCount } from '../lib/questions';
+import { SHOW_COMPANY_NAME_IN_HEADER } from '../lib/headerBranding';
 
 /** 상시 — 매일 확인 */
 const DAILY_NAV = [
@@ -212,7 +213,9 @@ function SidebarPanel({ pathname, onNavigate, onLogout, loggingOut, questionBadg
             <ClipboardCheck size={24} strokeWidth={2} aria-hidden="true" />
           </span>
           <div className="min-w-0 break-keep">
-            <div className="text-xs font-semibold text-muted">(주)디케이메탈</div>
+            {SHOW_COMPANY_NAME_IN_HEADER ? (
+              <div className="text-xs font-semibold text-muted">(주)디케이메탈</div>
+            ) : null}
             <div className="text-lg font-bold leading-snug text-text">검사노트 관리</div>
           </div>
         </Link>

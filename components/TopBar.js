@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { Home, Menu, MessageCircle, Sparkles } from 'lucide-react';
+import { SHOW_COMPANY_NAME_IN_HEADER } from '../lib/headerBranding';
 
 const iconButton =
   'inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-border bg-surface text-text transition-colors hover:bg-surface2';
@@ -22,7 +23,9 @@ export default function TopBar({ onMenuOpen, menuOpen }) {
           <Menu aria-hidden="true" size={21} />
         </button>
         <Link href="/dashboard" className="flex min-h-11 min-w-0 flex-1 flex-col justify-center break-keep px-1 leading-tight lg:hidden">
-          <span className="block text-xs font-semibold text-muted">디케이메탈</span>
+          {SHOW_COMPANY_NAME_IN_HEADER ? (
+            <span className="block text-xs font-semibold text-muted">디케이메탈</span>
+          ) : null}
           <span className="block text-base font-bold text-text">검사노트<span className="hidden sm:inline"> 관리</span></span>
         </Link>
         <Link
