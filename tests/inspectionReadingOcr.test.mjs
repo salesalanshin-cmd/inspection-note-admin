@@ -1,3 +1,5 @@
+import sharp from 'sharp';
+import { readLowerDisplay } from '../lib/inspection/segments.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { inspectionObjectPath, parseReading, readInspectionDisplay, readingOcrConfigured } from '../lib/inspection/readingOcr.js';
@@ -245,15 +247,47 @@ test('Vision transport sends the saved JPEG and requested field only, without wo
   assert.equal(sent, true);
 });
 
+// Generate numeric LED fixtures only. No production photographs in the repository.
+async function controllerPhoto(value, dot = false) {
+  const width = 260, height = 220;
+  const rgb = Buffer.alloc(width * height * 3, 20);
+  function fill(x,y,w,h,color) {
+    for (let i=y;i<y+h;i++) for (let j=x;j<x+w;j++) rgb.set(color, 3*(i*width+j));
+  }
+  fill(60,40,140,28,[230,35,35]);
+  const strokes = [[7,0,24,9],[0,6,10,20],[28,6,10,20],[7,23,24,9],
+    [0,29,10,20],[28,29,10,20],[7,46,24,9]];
+  const off = { '0':[3], '5':[2,4], '6':[2], '8':[], '9':[4] };
+  [...value].forEach((digit, i) => {
+    const x=60+i*48, y=124+i*2;
+    strokes.forEach(([left,top,w,h],k) => {
+      if(off[digit].includes(k)) return;
+      fill(x+left-2,y+top-2,w+4,h+4,[155,225,60]);
+      fill(x+left,y+top,w,h,[255,255,230]);
+    });
+  });
+  if(dot) fill(100,172,6,6,[255,255,245]);
+  return sharp(rgb,{raw:{width,height,channels:3}}).jpeg({quality:97}).toBuffer();
+}
+
+test('Check illuminated bars on two distinct controllers and never discard a lit decimal', async () => {
+  for (const number of ['685','690','650','698']) {
+    assert.equal(await readLowerDisplay(await controllerPhoto(number)),number);
+  }
+  assert.notEqual(await readLowerDisplay(await controllerPhoto('685',true)),'685');
+  assert.deepEqual(casting('용탕온도','675',{source:'sv',position:'single'}),unreadable);
+});
+
 test('Dual display melt temperature uses only the structured lower SV/SP and rejects conflicting labels', async t => {
   const saved = process.env, original = global.fetch;
   t.after(() => { global.fetch = original; process.env = saved; });
   process.env = { ...saved, ANTHROPIC_API_KEY: 'fixture', NEXT_PUBLIC_SUPABASE_URL: storage };
+  const jpeg = await controllerPhoto('685');
   const db = { storage: { from: () => ({ download: async () => ({
-    data: new Blob([new Uint8Array([255,216,255,217])]),
+    data: new Blob([jpeg]),
   }) }) } };
   const claim = { ...claimed, process:'주조', title:'용탕온도', unit:'℃' };
-  const input = { source:'sv', label:'SV', position:'bottom', value:'683', unit:'°C', confidence:'high' };
+  const input = { source:'sv', label:'SV', position:'bottom', value:'685', unit:'°C', confidence:'high' };
   global.fetch = async (_url, init) => {
     const req = JSON.parse(init.body);
     assert.equal(req.tool_choice.name, 'report_melt_setpoint');
@@ -263,7 +297,10 @@ test('Dual display melt temperature uses only the structured lower SV/SP and rej
       { type:'tool_use', name:req.tool_choice.name, input },
     ] });
   };
-  assert.deepEqual(await readInspectionDisplay(db,claim), {status:'read',value:'683',unit:'℃'});
+  assert.deepEqual(await readInspectionDisplay(db,claim), {status:'read',value:'685',unit:'℃'});
+  input.value = '8.89';
+  assert.deepEqual(await readInspectionDisplay(db,claim),unreadable);
+  input.value = '685';
   input.label = 'PV';
   assert.deepEqual(await readInspectionDisplay(db,claim),unreadable);
   input.label = 'SV';
