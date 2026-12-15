@@ -10,6 +10,7 @@ import { getWorkDateForRecord } from '../../lib/analytics';
 import { fetchInspectionHeaders } from '../../lib/inspection/clientApi';
 import { kindLabel } from '../../lib/inspection/adminAccess';
 import { inspectionTime, roundLabels } from '../../lib/inspection/rounds';
+import InspectionReadingReport from './InspectionReadingReport';
 
 const button = 'rounded-xl border border-border bg-surface px-3 py-2 text-sm font-medium text-text hover:bg-surface2 disabled:opacity-50';
 
@@ -22,8 +23,10 @@ export default function EquipmentChecksPage() {
   const [revision, setRevision] = useState(0);
   const [exporting, setExporting] = useState(false);
   const [showLots, setShowLots] = useState(false);
+  const [showReport, setShowReport] = useState(false);
 
   useEffect(() => {
+    if (showReport) return;
     let active = true;
     const finish = queryFeedback.begin();
     setResult(null);
@@ -33,13 +36,15 @@ export default function EquipmentChecksPage() {
       if (active) { setResult({ error: error.message }); finish(false); }
     });
     return () => { active = false; };
-  }, [date,kind,revision,queryFeedback]);
+  }, [date,kind,revision,queryFeedback,showReport]);
 
   const { groups, numbers } = useMemo(() => {
     const byEquipment = new Map(), roundNos = new Set();
     for (const row of result?.rows || []) {
       if (!byEquipment.has(row.equipment_code)) byEquipment.set(row.equipment_code, new Map());
-      byEquipment.get(row.equipment_code).set(row.round_no, row);
+      const rounds = byEquipment.get(row.equipment_code);
+      if (!rounds.has(row.round_no)) rounds.set(row.round_no, []);
+      rounds.get(row.round_no).push(row);
       roundNos.add(row.round_no);
     }
     return { groups: [...byEquipment], numbers: [...roundNos].sort((a,b) => a-b) };
@@ -72,7 +77,15 @@ export default function EquipmentChecksPage() {
   }
 
   return <div className="flex min-h-0 flex-1 flex-col">
-    <PageHeader eyebrow="일상" title="설비·생산조건 점검" description="설비별 회차를 선택해 사진과 촬영자, 확정 시각을 확인합니다." />
+    <PageHeader eyebrow="일상" title="설비·생산조건 점검" description="회차별 사진을 확인하고 품번과 LOT별로 점검 수치를 비교합니다."
+      actions={<div className="flex rounded-2xl border border-border bg-surface2 p-1">
+        {['일별 회차·사진', '품번·LOT별 수치 및 추이'].map((label, i) => <button type="button" key={label}
+          onClick={() => setShowReport(i === 1)} aria-pressed={showReport === (i === 1)}
+          className={'rounded-xl px-3 py-2 text-sm font-semibold ' + (showReport === (i === 1) ? 'bg-accent text-white' : 'text-muted hover:bg-surface')}>
+          {label}
+        </button>)}
+      </div>} />
+    {showReport ? <InspectionReadingReport defaultDate={date} /> :
     <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-4 md:px-8">
       <div className="flex flex-wrap items-center gap-3">
         <label className="flex items-center gap-2 text-sm text-muted">근무일
@@ -98,25 +111,26 @@ export default function EquipmentChecksPage() {
               {numbers.map(n => <th scope="col" key={n} className="min-w-32 whitespace-nowrap px-3 py-3">{n}회차</th>)}
             </tr></thead>
             <tbody>{groups.map(([eq, rounds]) => {
-              const first = rounds.values().next().value;
+              const first = rounds.values().next().value[0];
               return <tr key={eq}>
                 <th scope="row" className="sticky left-0 z-10 min-w-28 border-t border-border bg-surface px-4 py-3">
                   {first.equipment_name || eq}{first.equipment_name && <p className="text-xs font-normal text-muted">{eq}</p>}</th>
                 {numbers.map(n => {
-                  const row = rounds.get(n);
+                  const entries = rounds.get(n);
                   return <td key={n} className="border-t border-border px-3 py-2">
-                    {row ? <button type="button" aria-expanded={row.id === selectedId}
+                    {entries ? entries.map(row => <button type="button" key={row.id} aria-expanded={row.id === selectedId}
                       className={'w-full rounded-lg p-2 text-left ' + (row.id === selectedId ? 'bg-accentSoft text-accent' : 'hover:bg-surface2')}
                       onClick={() => { setSelectedId(row.id); }}>
                       <span className="block whitespace-nowrap font-semibold">{inspectionTime(row.created_at).slice(-5)} · {row.progress_label}</span>
+                      {(row.part_no || row.lot_no) && <span className="block whitespace-nowrap text-xs">{[row.part_no, row.lot_no].filter(Boolean).join(' · ')}</span>}
                       <span className={'text-sm ' + (row.round_status === 'cancelled' ? 'text-danger' : 'text-muted')}>{roundLabels[row.round_status]}</span>
-                    </button> : '—'}</td>;
+                    </button>) : '—'}</td>;
                 })}
               </tr>;
             })}</tbody>
           </table>
         </div>}
       {selectedId && <InspectionRoundDetail key={selectedId} id={selectedId} editable onClose={() => setSelectedId(null)} onChange={() => setRevision(v => v + 1)} />}
-    </div>
+    </div>}
   </div>;
 }

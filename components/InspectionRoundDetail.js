@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import SignedImage from './SignedImage';
+import InspectionReadingDetail, { ReadingValue } from './InspectionReadingDetail';
 import { notifyAction } from '../lib/actionFeedback';
 import { fetchInspectionHeaderDetail } from '../lib/inspection/clientApi';
 import { inspectionTime, lotOverlapsRound, roundInterval, roundLabels } from '../lib/inspection/rounds';
@@ -20,6 +21,7 @@ export default function InspectionRoundDetail({ id, editable = false, onChange, 
   const [actor, setActor] = useState('');
   const [reason, setReason] = useState('');
   const [saving, setSaving] = useState(false);
+  const [photoId, setPhotoId] = useState(null);
   const header = detail?.header;
 
   useEffect(() => {
@@ -86,18 +88,25 @@ export default function InspectionRoundDetail({ id, editable = false, onChange, 
           {header.confirmed_at && <p className="text-sm text-muted">확정 {inspectionTime(header.confirmed_at)} · {header.confirmed_by || '확정자 미기록'}</p>}
           <p className="mt-1 text-sm">품번 {header.part_no || '미입력'} · LOT {header.lot_no || '미입력'} · 최초 작업자 {header.worker_name || '미기록'}</p>
         </div>
-        {onClose && <button type="button" className={button} onClick={onClose}>닫기</button>}
+        <div className="flex gap-2">
+          <button type="button" className={button} disabled={saving} onClick={() => setVersion(v => v + 1)}>새로고침</button>
+          {onClose && <button type="button" className={button} onClick={onClose}>닫기</button>}
+        </div>
       </div>
       <div className="flex gap-3 overflow-x-auto pb-2" aria-label="회차 항목별 사진" tabIndex={0}>
         {detail.items.map(item => (
           <figure key={item.id} className="w-40 shrink-0 overflow-hidden rounded-xl border border-border bg-surface2">
-            <div className="relative aspect-square bg-border/40">
-              {item.active_photo?.photo_url ? <SignedImage url={item.active_photo.photo_url} alt={item.title} bucket="defect-images" size="thumbnail" sizes="160px" />
-                : <div className="flex h-full items-center justify-center text-sm text-muted">사진 없음</div>}
-            </div>
+            {item.active_photo?.photo_url ? <button type="button" className="relative block aspect-square w-full cursor-zoom-in bg-border/40" aria-label={item.title + ' 사진 확대 및 수정 이력'}
+              onClick={() => setPhotoId(item.active_photo.id)}>
+              <SignedImage url={item.active_photo.photo_url} alt={item.title} bucket="defect-images" size="thumbnail" sizes="160px" />
+            </button> : <div className="flex aspect-square items-center justify-center bg-border/40 text-sm text-muted">사진 없음</div>}
             <figcaption className="space-y-1 p-2 text-sm">
               <p className="font-semibold">{item.item_no}. {item.title}</p>
               {item.active_photo && <>
+                <button type="button" className="w-full rounded-lg bg-surface p-2 text-left hover:bg-accentSoft" onClick={() => setPhotoId(item.active_photo.id)}>
+                  <ReadingValue reading={item.active_photo.reading} />
+                  <span className="text-xs text-accent">사진·이력 보기</span>
+                </button>
                 <p>{inspectionTime(item.active_photo.captured_at)}</p>
                 <p className="text-muted">촬영자 {item.active_photo.worker_name || '미기록'}</p>
               </>}
@@ -106,6 +115,7 @@ export default function InspectionRoundDetail({ id, editable = false, onChange, 
           </figure>
         ))}
       </div>
+      {photoId && <InspectionReadingDetail photoId={photoId} onClose={() => setPhotoId(null)} />}
       {editable && header.round_status !== 'cancelled' && (
         <div className="flex flex-wrap gap-2">
           <button type="button" disabled={saving} className={button} onClick={() => begin('correct')}>LOT로 품번 채우기</button>
