@@ -209,6 +209,12 @@ test('Do not bill duplicate attempts, and never substitute a default zero on pro
   broken.read = async () => { throw Error('private payload'); };
   const failed = await processReadingRequest(broken);
   assert.equal(failed.body.reading.status, 'failed');
+  assert.equal(failed.body.failureCode, 'READER');
+  for (const [error, code] of [[new SyntaxError('private payload'), 'FORMAT'], [{status:429}, 'LIMIT'], [Error('PHOTO_DOWNLOAD'), 'PHOTO']]) {
+    const result = await processReadingRequest({ ...broken, read: async () => { throw error; } });
+    assert.equal(result.body.failureCode, code);
+    assert.doesNotMatch(JSON.stringify(result), /private payload/);
+  }
   assert.equal(failed.body.reading.value, null);
   assert.doesNotMatch(JSON.stringify(failed), /private payload/);
   assert.equal((await processReadingRequest({ ...broken, configured: false })).status, 503);
@@ -237,6 +243,32 @@ test('Vision transport sends the saved JPEG and requested field only, without wo
   };
   assert.deepEqual(await readInspectionDisplay(db, { ...claimed, worker_name: 'worker-secret', lot_no: 'LOT-secret' }), read);
   assert.equal(sent, true);
+});
+
+test('Dual display melt temperature uses only the structured lower SV/SP and rejects conflicting labels', async t => {
+  const saved = process.env, original = global.fetch;
+  t.after(() => { global.fetch = original; process.env = saved; });
+  process.env = { ...saved, ANTHROPIC_API_KEY: 'fixture', NEXT_PUBLIC_SUPABASE_URL: storage };
+  const db = { storage: { from: () => ({ download: async () => ({
+    data: new Blob([new Uint8Array([255,216,255,217])]),
+  }) }) } };
+  const claim = { ...claimed, process:'주조', title:'용탕온도', unit:'℃' };
+  const input = { source:'sv', label:'SV', position:'bottom', value:'683', unit:'°C', confidence:'high' };
+  global.fetch = async (_url, init) => {
+    const req = JSON.parse(init.body);
+    assert.equal(req.tool_choice.name, 'report_melt_setpoint');
+    assert.equal(req.tools[0].name, req.tool_choice.name);
+    return Response.json({ content: [
+      { type:'text', text:'PV 704' },
+      { type:'tool_use', name:req.tool_choice.name, input },
+    ] });
+  };
+  assert.deepEqual(await readInspectionDisplay(db,claim), {status:'read',value:'683',unit:'℃'});
+  input.label = 'PV';
+  assert.deepEqual(await readInspectionDisplay(db,claim),unreadable);
+  input.label = 'SV';
+  input.position = 'top';
+  assert.deepEqual(await readInspectionDisplay(db,claim),unreadable);
 });
 
 test('Send only verified reference JPEGs for this station, then read the new value from the current screen', async t => {
