@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { inspectionObjectPath, parseReading, readInspectionDisplay, readingOcrConfigured } from '../lib/inspection/readingOcr.js';
+import { castingTarget, readingGuide } from '../lib/inspection/readingPolicy.js';
 import { processReadingRequest } from '../lib/inspection/readingOcrService.js';
 
 const companyId = '10aa1234-437d-432a-bbca-8b96196ddc22';
@@ -40,6 +41,16 @@ function casting(title, value, extra, unit = 'bar') {
   return parseReading(JSON.stringify({ confidence: 'high', value, ...extra }), unit,
     { ...claimed, process: '주조', title });
 }
+
+test('Paired panel instructions provide a valid evidence format without suggesting a number', () => {
+  for (const [item, sample] of [['냉각시간', '5.7'], ['이형제', '0.9'], ['AIR', '1.2'], ['용탕온도', '682']]) {
+    const guide = readingGuide(castingTarget(item));
+    const fields = JSON.parse(guide.match(/\{[^{}]+\}/)[0]);
+    assert.match(fields.value, /^<[^0-9]+>$/);
+    assert.equal(casting(item, sample, { ...fields, value: sample }).value, sample);
+    assert.deepEqual(casting(item, sample, fields), unreadable);
+  }
+});
 
 test('Casting time panels require the actual label, side and setting color, not a fixed sample number', () => {
   const panel = { source: 'blue_setting', color: 'blue', side: 'left', unit: 's' };
