@@ -172,7 +172,7 @@ test('Sample search is scoped and capped. Aliases and old product names include 
   const rows = Array.from({ length: 501 }, (_, i) => ({ product_name: 'Cover ' + i }));
   const db = fakeDb(request => {
     if (request.table === 'defect_limit_catalog') {
-      assert.deepEqual(request.filters, { company_id: company, source_type: 'manual' });
+      assert.deepEqual(request.filters, { company_id: company, source_type: 'manual', deleted: false });
       assert.deepEqual(request.order, ['created_at', { ascending: false }]);
       assert.equal(request.or, 'item_id.ilike."%P\\_01\\%%",product_name.ilike."%P\\_01\\%%"');
       return { data: rows.slice(0, request.limit) };

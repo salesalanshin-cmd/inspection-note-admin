@@ -15,10 +15,10 @@ import {
 const defaultFilters = { kind: '', process: '', defect_code: '', status: 'active' };
 const panel = 'rounded-xl border border-border bg-surface shadow-card';
 const tabs = [
-  ['auto', '자동 견본', ScanLine],
-  ['samples', '견본 목록', Images],
-  ['mappings', '과거 품명 연결', Link2],
+  ['auto', '견본 검수', ScanLine],
   ['history', '변경 이력·교육·MES', History],
+  ['samples', '수동 등록·개정', Images],
+  ['mappings', '임시 품명 연결', Link2],
 ];
 
 function SampleCard({ sample, onOpen }) {
@@ -122,6 +122,7 @@ function Mappings({ data, filters, onFilter, onEdit, onSearch }) {
 
 export default function LimitSamplesPage() {
   const [tab, setTab] = useState('auto');
+  const [reviewItem, setReviewItem] = useState('');
   const [term, setTerm] = useState('');
   const [query, setQuery] = useState('');
   const [filters, setFilters] = useState(defaultFilters);
@@ -181,28 +182,30 @@ export default function LimitSamplesPage() {
     };
   }
 
-  const visible = (data?.samples || []).filter((s) =>
+  const visible = (data?.samples || []).filter((s) => !s.deleted &&
     (!filters.status || (filters.status === 'active') === s.active) &&
     (!filters.kind || filters.kind === s.kind) &&
     (!filters.process || filters.process === s.process) &&
     (!filters.defect_code || filters.defect_code === s.defect_code)
   );
   const samplesTab = tab === 'samples';
-  const tabStyle = (selected) => 'inline-flex min-h-11 items-center justify-center gap-1.5 border-b-2 px-1 py-1 text-sm font-semibold sm:px-3 ' +
-    (selected ? 'border-accent text-accent' : 'border-transparent text-muted hover:text-text');
+  const tabStyle = (key) => {
+    const auxiliary = key === 'samples' || key === 'mappings';
+    return 'inline-flex min-h-11 items-center justify-center gap-1.5 border-b-2 px-1 py-1 sm:px-3 ' +
+      (auxiliary ? 'text-xs font-medium ' : 'text-sm font-bold ') +
+      (key === 'samples' ? 'sm:ml-auto ' : '') +
+      (tab === key ? 'border-accent text-accent' : 'border-transparent text-muted hover:text-text');
+  };
 
   return (
     <>
       <PageHeader eyebrow="품질 관리" title="품번별 한도견본 관리"
-        description="자주검사와 불량기록 사진을 자동으로 모아 품번별 판정 기준과 변경 이력을 관리합니다."
+        description="자주검사(초·중·종)는 양품, 불량기록은 불량으로 자동 등록됩니다. 사진을 선택해 판정을 검수하세요."
         actions={
           <>
             <button type="button" className={secondary} aria-label="새로고침" title="새로고침"
               disabled={loading} onClick={() => setRefresh((n) => n + 1)}>
               <RefreshCw size={18} aria-hidden="true" className={loading ? 'animate-spin' : ''} />
-            </button>
-            <button type="button" className={primary} onClick={() => setDialog({ mode: 'edit' })} disabled={loading || !!error}>
-              <ImagePlus size={18} aria-hidden="true" /> 견본 등록
             </button>
           </>
         } />
@@ -210,12 +213,20 @@ export default function LimitSamplesPage() {
         <AiNotice />
         <div className="grid grid-cols-2 gap-x-1 border-b border-border sm:flex sm:flex-wrap" role="group" aria-label="관리 항목">
           {tabs.map(([key, title, Icon]) => (
-            <button key={key} type="button" className={tabStyle(tab === key)} aria-pressed={tab === key}
-              onClick={() => setTab(key)}>
+            <button key={key} type="button" className={tabStyle(key)} aria-pressed={tab === key}
+              onClick={() => { setReviewItem(''); setTab(key); }}>
               <Icon size={17} aria-hidden="true" className="hidden shrink-0 sm:inline" />{title}
             </button>
           ))}
         </div>
+        {samplesTab && (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm text-muted">현장에서 등록할 수 없는 예외 사진만 추가하세요. 수동 사진도 견본 검수에서 함께 관리합니다.</p>
+            <button type="button" className={secondary} onClick={() => setDialog({ mode: 'edit' })} disabled={loading || !!error}>
+              <ImagePlus size={18} aria-hidden="true" />예외 견본 등록
+            </button>
+          </div>
+        )}
         {samplesTab && (
           <div className={panel + ' flex flex-wrap gap-2 p-3'}>
             <form className="flex min-w-0 flex-[1_1_20rem] gap-2" onSubmit={(e) => { e.preventDefault(); search(term); }}>
@@ -246,7 +257,7 @@ export default function LimitSamplesPage() {
           </div>
         )}
         {tab === 'auto' || tab === 'history' ? (
-          <CatalogPanel key={tab} view={tab} refresh={refresh} onEdit={setReview} onSaved={saved} />
+          <CatalogPanel key={tab + reviewItem} view={tab} initialItem={reviewItem} refresh={refresh} onEdit={setReview} onSaved={saved} />
         ) : loading ? (
           <p role="status" className="p-8 text-center text-muted">불러오는 중…</p>
         ) : error ? (
@@ -256,7 +267,7 @@ export default function LimitSamplesPage() {
           </div>
         ) : !samplesTab ? (
           <Mappings data={data} filters={mappingFilters} onFilter={setMappingFilters}
-            onEdit={(row) => setDialog({ mode: 'mapping', row })} onSearch={(id) => search(id, true)} />
+            onEdit={(row) => setDialog({ mode: 'mapping', row })} onSearch={(id) => { setReviewItem(id); setTab('auto'); }} />
         ) : (
           <>
             {data.truncated && (
@@ -278,7 +289,7 @@ export default function LimitSamplesPage() {
                 <Images size={32} aria-hidden="true" className="mx-auto mb-3 text-muted" />
                 <p className="font-semibold">{!query && !data.samples.length ? '등록된 견본이 없습니다.' : '조건에 맞는 견본이 없습니다.'}</p>
                 <p className="text-sm text-muted">{!query && !data.samples.length
-                  ? '견본 등록에서 품번과 판정 기준 사진을 추가하세요.' : '검색어나 필터를 확인하세요. 이전 개정본은 보관됨에서 볼 수 있습니다.'}</p>
+                  ? '자주검사·불량기록의 사진은 견본 검수에서 확인하세요.' : '검색어나 필터를 확인하세요. 이전 개정본은 보관됨에서 볼 수 있습니다.'}</p>
               </div>
             )}
           </>

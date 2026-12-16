@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { feedbackCsv,listCatalog,recordFollowup,reviewLimit,trainingDraft,catalogImage,exportFeedback } from '../lib/limitCatalog.js';
+import { captureHint,resolveFrame } from '../lib/limitFrames.js';
 import { catalogPhotoPath,readCatalogPhoto } from '../lib/limitPhoto.js';
 
 const tenant='d932fb0d-a7f6-425a-aa0d-f0800eb69d7e';
@@ -18,6 +19,8 @@ function fixture(answer) {
       is(key,value){r.filters[key]=value;return this;},
       order(key){r.sort.push(key);return this;},
       ilike(key,value){r.filters[key]=value;return this;},
+      gte(key,value){r.filters[key+'_gte']=value;return this;},
+      lt(key,value){r.filters[key+'_lt']=value;return this;},
       lte(key,value){r.filters[key]=value;return this;},
       range(a,b){return resolve({...r,range:[a,b]});},
       maybeSingle(){return resolve(r);},
@@ -35,7 +38,7 @@ test('Catalog filters by company and source without leaking raw object URLs',asy
   assert.deepEqual(req.range,[48,71]);
   assert.doesNotMatch(req.fields,/image_url|media_key|company_id/);
   assert.equal(res.total,314);
-  for(const q of ['page=-1','page=0','page=1.2','pending=admin','source_id=bad','kind=false','source=manual']){
+  for(const q of ['page=-1','page=0','page=1.2','pending=admin','source_id=bad','kind=false','source=unknown']){
     await assert.rejects(listCatalog(db,tenant,new URLSearchParams(q)));
   }
 });
@@ -55,7 +58,7 @@ test('Review requires a stamped version, identified manager and reason, and OK c
   assert.equal(db.calls.length,0);
   await reviewLimit(db,tenant,{...row,company_id:id});
   const {name,params}=db.calls[0];
-  assert.equal(name,'review_defect_limit');
+  assert.equal(name,'review_defect_limits');
   assert.equal(params.p_company_id,tenant);
   assert.equal(params.p_manager,'QA');
   assert.equal(params.p_code,null);
@@ -154,10 +157,10 @@ test('Authenticated catalog routes return actual JPEG previews, full photos and 
     if(pathname==='/rest/v1/company')return Response.json([{id:tenant}]);
     if(pathname.startsWith('/rest/v1/')){
       assert.equal(searchParams.get('company_id'),'eq.'+tenant);
-      if(pathname==='/rest/v1/defect_limit_sources'){
+      if(pathname==='/rest/v1/defect_limit_catalog' && searchParams.has('id')){
         const source=searchParams.get('source_type').slice(3);
         const path=paths[source];
-        return Response.json([{company_id:tenant,id,source_type:source,file_name:path.split('/').pop(),
+        return Response.json([{company_id:tenant,id,active:true,source_type:source,file_name:path.split('/').pop(),
           image_url:origin+'/storage/v1/object/public/defect-images/'+path}]);
       }
       if(pathname==='/rest/v1/defect_limit_catalog')return Response.json([{id}],{headers:{'Content-Range':'0-0/1'}});
@@ -187,11 +190,76 @@ test('Authenticated catalog routes return actual JPEG previews, full photos and 
       assert.equal(res.headers.get('cache-control'),'private, no-store');
       const info=await sharp(Buffer.from(await res.arrayBuffer())).metadata();
       assert.equal(info.format,'jpeg');
-      assert.equal(info.width,thumb?420:960);
+      assert.equal(info.width,thumb?420:672);
     }
   }
   const csv=await download(request('/export'));
   assert.match(csv.headers.get('content-type'),/^text\/csv/);
   assert.match(csv.headers.get('content-disposition'),/^attachment;/);
   assert.match(await csv.text(),/test-feedback/);
+});
+
+test('Unified reviews filter exact part and source including manual over complete KST dates',async()=>{
+  const db=fixture(()=>({data:[],count:0}));
+  await listCatalog(db,tenant,new URLSearchParams('source=manual&item_id=A1&from=2026-12-01&to=2026-12-16'));
+  assert.deepEqual(db.calls[0].filters,{company_id:tenant,source_type:'manual',active:true,item_id:'A1',
+    created_at_gte:'2026-11-30T15:00:00.000Z',created_at_lt:'2026-12-16T15:00:00.000Z'});
+  for(const q of ['from=2026-12-01&to=2026-01-01','from=2026-02-29','to=undefined'])
+    await assert.rejects(listCatalog(db,tenant,new URLSearchParams(q)));
+});
+
+test('One atomic call for multiple photos and no ambiguous partial or duplicate requests',async()=>{
+  const db=fixture(()=>({data:[id,tenant]}));
+  const items=[{source_type:'good',id,stamp:row.stamp},{source_type:'defect',id:tenant,stamp:row.stamp}];
+  const req={items,manager:'QA',reason:'surface',action:'review',kind:'ng',defect_code:'A008'};
+  for(const patch of [{items:[]},{items:[...items,...items]},{items:Array(25).fill(items[0])},
+    {action:'crop',crop:null},{action:'void'},{reason:'a\nb'},{manager:''},{defect_code:null},{item_id:'abc'}]){
+    await assert.rejects(reviewLimit(db,tenant,{...req,...patch}));
+  }
+  assert.equal(db.calls.length,0);
+  assert.equal((await reviewLimit(db,tenant,req)).count,2);
+  assert.deepEqual(db.calls[0].params.p_items,items);
+  await reviewLimit(db,tenant,{...req,action:'delete'});
+  assert.equal(db.calls[1].params.p_action,'delete');
+  assert.equal(db.calls[1].params.p_code,null);
+  assert.equal(db.calls[1].params.p_kind,null);
+  assert.equal(db.calls.length,2);
+  assert.ok(db.calls.every(c=>c.name==='review_defect_limits'));
+});
+
+test('Manual crop and reset are single actions, invalid rectangles rejected and hints private',async()=>{
+  const db=fixture(()=>({data:[id]}));
+  const crop={x:0,y:.05,w:.5,h:.5};
+  const req={...row,item_id:null,action:'crop',crop};
+  for(const bad of [undefined,{...crop,x:.8},{...crop,other:1},{...crop,w:0}]){
+    await assert.rejects(reviewLimit(db,tenant,{...req,crop:bad}));
+  }
+  await reviewLimit(db,tenant,req);
+  await reviewLimit(db,tenant,{...req,crop:null});
+  assert.deepEqual(db.calls.map(r=>r.params.p_crop),[crop,null]);
+  const hit=fixture(()=>({data:{company_id:tenant,crop,active:true,low_resolution:true}}));
+  const input={source:'good',fileName:'good_123.jpg',workerName:'person'};
+  assert.deepEqual(await captureHint(hit,tenant,input),{low_resolution:true});
+  assert.equal(hit.calls[0].filters.worker_name,'person');
+  assert.equal(hit.calls[0].filters.company_id,tenant);
+  await assert.rejects(captureHint(hit,tenant,{...input,fileName:'../x.jpg'}));
+  await assert.rejects(captureHint(hit,id,input));
+});
+
+test('Automatic frame caches coordinates once, manual previews never replace a decision',async()=>{
+  const {default:sharp}=await import('sharp');
+  const bytes=await sharp({create:{width:1000,height:600,channels:3,background:'#ff3300'}}).jpeg().toBuffer();
+  const r={...row,company_id:tenant,active:true,marking_data:[{x:.2,y:.3,width:.1,height:.1,ratio:true}]};
+  const db=fixture(()=>({data:true}));
+  const frame=await resolveFrame(db,r,bytes);
+  assert.equal(frame.blur,false);assert.equal(frame.low_resolution,true);
+  assert.deepEqual(frame.crop,{x:.17,y:.27,w:.16,h:.16});
+  const manual={x:.1,y:0,w:.6,h:.7};
+  const preview=await resolveFrame(db,{...r,crop_source:'manual',crop:manual},bytes,{preview:true});
+  assert.deepEqual(preview.crop,manual);
+  assert.deepEqual(preview.auto_crop,frame.crop);
+  assert.equal(db.calls.length,1);
+  assert.equal(db.calls[0].name,'cache_defect_limit_crop');
+  assert.equal(db.calls[0].params.p_stamp,row.stamp);
+  assert.deepEqual(db.calls[0].params.p_crop,frame.crop);
 });

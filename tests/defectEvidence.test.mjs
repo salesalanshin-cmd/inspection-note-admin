@@ -49,7 +49,7 @@ function db({row=report,samples=[ng,ok],logs=history,alias='X',reviewedItem=null
       };
     },
     async rpc(method,params){
-      assert.equal(method,'defect_review_candidates');
+      assert.equal(method,'defect_review_candidates_cropped');
       assert.deepEqual(params,{p_item_id:'X',p_target:id,p_company_id:tenant});
       return {data:logs};
     }
@@ -140,7 +140,7 @@ test('confirmed part on target overrides legacy mapping, conflicts are explicit,
     assert.ok(role==='target'||row.id==='reupload');
     return {...await prepared(row,role),hash:'target-digest'};
   }});
-  assert.equal(references.promptVersion,'defect-visual-2');
+  assert.equal(references.promptVersion,'defect-visual-3');
   assert.equal(references.partSource,'reviewed');
   assert.equal(references.itemId,'X');
   assert.equal(references.samples.length,0);
@@ -256,7 +256,7 @@ test('SDK request joins the correct images in single and batch mode, with no ext
       const rows=includeReviews?[ok,ng,reviewed,correctedNg]:[ok,ng];
       return Response.json(rows.filter(s=>u.searchParams.get('kind')==='eq.'+s.kind));
     }
-    if(path==='/rest/v1/rpc/defect_review_candidates')return Response.json([hist]);
+    if(path==='/rest/v1/rpc/defect_review_candidates_cropped')return Response.json([hist]);
     if(path==='/rest/v1/defect_limit_text_examples')return Response.json([]);
     throw new Error('Unexpected request '+path);
   };
@@ -291,4 +291,26 @@ test('SDK request joins the correct images in single and batch mode, with no ext
     assert.equal(body.messages[0].content.filter(p=>p.type==='image').length,5);
     assert.equal(body.messages[0].content.some(p=>p.text?.includes('historic.jpg')),false);
   }
+});
+
+test('Manual comparison crop is used consistently and crop-only reviews stay provisional',async()=>{
+  const c=db();
+  c.storage={from:()=>({download:async()=>({data:new Blob([real])})})};
+  const load=referenceLoader(c,tenant);
+  const crop={x:0,y:0,w:.3,h:.6};
+  const sample={...correctedOk,image_url:url,crop,crop_source:'manual',review_version:0};
+  const a=await load(sample,'sample');
+  const b=await load({...sample,crop_source:'auto',crop:null,stamp:'next',marking_data:[mark]},'sample');
+  assert.deepEqual(a.crop,crop);
+  assert.notDeepEqual(a.image,b.image);
+  assert.equal(a.hash,b.hash);
+  const orig=await sharp(real).metadata();
+  const resized=await sharp(a.image).metadata();
+  assert.equal(resized.width,Math.round(orig.width*.3));
+  const mixed=db({samples:[{...correctedNg,deleted:true},{...correctedOk,review_version:0}],
+    logs:[{...history[0],deleted:true}]});
+  const out=await buildDefectEvidence(mixed,tenant,{...options,loadReference:prepared});
+  assert.deepEqual(out.references.samples.map(s=>[s.id,s.confirmed]),[[correctedOk.id,false]]);
+  assert.equal(out.references.history.length,0);
+  assert.doesNotMatch(JSON.stringify(out.content),/금형 접합선|모서리 수축/);
 });

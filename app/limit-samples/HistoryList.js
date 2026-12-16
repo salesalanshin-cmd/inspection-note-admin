@@ -78,7 +78,7 @@ export default function HistoryList({ rows, onSaved }) {
             </div>
             <div className="space-y-2 text-sm">
               <p className="text-xs text-muted">
-                {[timestamp(event.created_at), sourceLabel[event.source_type], '판정 ' + event.version + '회',
+                {[timestamp(event.created_at), sourceLabel[event.source_type], '이력 ' + event.version + '회',
                   '관리자 ' + event.manager].join(' · ')}
               </p>
               <h3 className="text-lg font-bold">
@@ -91,7 +91,11 @@ export default function HistoryList({ rows, onSaved }) {
               <Change event={event} />
               <p className="whitespace-pre-line">{event.reason}</p>
             </div>
-            <div className="grid gap-2 sm:col-span-2 sm:grid-cols-3 xl:col-span-1 xl:grid-cols-1">
+            {event.deleted || event.action === 'delete' || event.action === 'crop' ? (
+              <p className="text-sm text-muted sm:col-span-2 xl:col-span-1">
+                {event.action === 'crop' ? '사진 원본은 그대로 유지됩니다.' : '견본과 AI 비교에서 제외했습니다. 원본은 보존됩니다.'}
+              </p>
+            ) : <div className="grid gap-2 sm:col-span-2 sm:grid-cols-3 xl:col-span-1 xl:grid-cols-1">
               <button className={secondary} type="button" onClick={() => setSelected({ event, channel: 'print' })}>
                 <Printer size={16} aria-hidden="true" />교육 자료
               </button>
@@ -101,7 +105,7 @@ export default function HistoryList({ rows, onSaved }) {
                 <Action key={channel} event={event} channel={channel}
                   onClick={() => setSelected({ event, channel })} />
               ))}
-            </div>
+            </div>}
           </li>
         ))}
       </ul>
