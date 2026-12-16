@@ -171,8 +171,8 @@ test('Clean up only an explicit constraint failure and never retry an uncertain 
 test('Sample search is scoped and capped. Aliases and old product names include every page.', async () => {
   const rows = Array.from({ length: 501 }, (_, i) => ({ product_name: 'Cover ' + i }));
   const db = fakeDb(request => {
-    if (request.table === 'defect_limit_samples') {
-      assert.deepEqual(request.filters, { company_id: company });
+    if (request.table === 'defect_limit_catalog') {
+      assert.deepEqual(request.filters, { company_id: company, source_type: 'manual' });
       assert.deepEqual(request.order, ['created_at', { ascending: false }]);
       assert.equal(request.or, 'item_id.ilike."%P\\_01\\%%",product_name.ilike."%P\\_01\\%%"');
       return { data: rows.slice(0, request.limit) };
@@ -191,7 +191,7 @@ test('Sample search is scoped and capped. Aliases and old product names include 
   assert.equal(result.truncated, true);
   assert.deepEqual(result.products, rows);
   assert.deepEqual(result.mappings, rows);
-  const noQuery = fakeDb(({ table }) => ({ data: table === 'defect_limit_samples' ? rows.slice(0, 200) : [] }));
+  const noQuery = fakeDb(({ table }) => ({ data: table === 'defect_limit_catalog' ? rows.slice(0, 200) : [] }));
   assert.equal((await listSamples(noQuery, company, '')).truncated, false);
   assert.equal(noQuery.calls[0].or, undefined);
 });

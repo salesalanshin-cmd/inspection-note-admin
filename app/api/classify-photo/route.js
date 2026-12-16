@@ -1,7 +1,6 @@
 import { NextResponse } from 'next/server';
 import { requireInspectionAdmin } from '../../../lib/inspection/adminHttp.js';
 import { classifyPhoto } from '../../../lib/classifyService';
-import { fetchProductDefectStats } from '../../../lib/classifyPrompt';
 import { normalizeProcessHint } from '../../../lib/processHint';
 
 export const maxDuration = 60;
@@ -25,11 +24,6 @@ export async function POST(request) {
   try {
     const trimmedProduct =
       codeSet === 'defect' && productName ? String(productName).trim() : '';
-    let productDefectStats;
-    if (trimmedProduct) {
-      productDefectStats = await fetchProductDefectStats(trimmedProduct);
-    }
-
     const hint =
       codeSet === 'defect' ? normalizeProcessHint(processHint) : '없음';
 
@@ -40,7 +34,6 @@ export async function POST(request) {
       markingData: body.markingData,
       regionCrop: Boolean(regionCrop),
       productName: typeof productName === 'string' ? trimmedProduct : undefined,
-      productDefectStats: trimmedProduct ? productDefectStats : undefined,
       processHint: hint,
     });
     return NextResponse.json(result);

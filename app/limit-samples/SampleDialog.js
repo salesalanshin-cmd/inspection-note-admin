@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Archive, ArchiveRestore, Pencil, X } from 'lucide-react';
+import { Archive, ArchiveRestore, ArrowRightLeft, Pencil, X } from 'lucide-react';
 import ImageZoom from '../../components/ImageZoom';
 import {
   API, AiNotice, DefectOptions, KINDS, KindBadge, PROCESSES, Photo,
@@ -172,7 +172,7 @@ function MappingFields({ row, samples, unlink }) {
   );
 }
 
-export default function SampleDialog({ mode: initialMode, sample, row, samples, onClose, onSaved }) {
+export default function SampleDialog({ mode: initialMode, sample, row, samples, onClose, onSaved, onReview }) {
   const [mode, setMode] = useState(initialMode);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -312,6 +312,9 @@ export default function SampleDialog({ mode: initialMode, sample, row, samples, 
                     {archive ? '보관' : '다시 사용'}
                   </button>
                 )}
+                {archive && <button type="button" className={secondary} onClick={() => onReview(sample)}>
+                  <ArrowRightLeft size={17} />판정 확인·변경
+                </button>}
                 {archive && <button type="button" className={primary} onClick={() => change('edit')}>
                   <Pencil size={17} />개정본 등록
                 </button>}

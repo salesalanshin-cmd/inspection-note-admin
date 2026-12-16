@@ -11,27 +11,40 @@ const url=base+'/storage/v1/object/public/defect-images/A001/example.jpg';
 const mark={x:.2,y:.2,width:.6,height:.5,type:'rect',ratio:true};
 const report={id,company_id:tenant,item_id:null,image_url:url,marking_data:[mark],product_name:'P',defect_stage:'초품'};
 const options={reportId:id,imageUrl:url,processHint:'주조'};
-const ng={id:'ng1',kind:'ng',process:'주조',item_id:'X',active:true,revision:'B',defect_code:'A002',note:'모서리'};
+const ng={id:'ng1',kind:'ng',process:'주조',item_id:'X',active:true,revision:'B',defect_code:'A002',note:'모서리',
+  company_id:tenant,source_type:'manual',priority:2,version:0};
 const ok={...ng,kind:'ok',id:'ok1'};
+const correctedOk={...ok,id:'from-defect',image_url:url+'-marked',source_type:'defect',
+  version:1,priority:3,original_kind:'ng',note:'금형 접합선 허용',manager:'manager-name',worker_name:'operator-name'};
+const correctedNg={...ng,id:'from-good',source_type:'good',version:2,priority:3,original_kind:'ok',
+  image_url:base+'/storage/v1/object/public/defect-images/good/good_1234.jpg',note:'모서리 수축 확인'};
 const history=Array.from({length:5},(_,i)=>({id:'h'+i,final_code:'A002',image_url:url+i,defect_stage:'주조'}));
-function db({row=report,samples=[ng,ok],logs=history,alias='X'}={}) {
+function db({row=report,samples=[ng,ok],logs=history,alias='X',reviewedItem=null}={}) {
   return {
     from(table) {
-      const state={};
+      const state={},orders=[];
       return {
-        select(){return this;},order(){return this;},or(){return this;},
+        select(){return this;},order(k,o){orders.push([k,o.ascending]);return this;},or(){return this;},
+        gt(k,v){state[k]='>'+v;return this;},
         eq(k,v){state[k]=v;return this;},
         async maybeSingle(){
           assert.equal(state.company_id,tenant);
           if(table==='defect_reports')return {data:row};
+          if(table==='defect_limit_catalog'){
+            assert.deepEqual(state,{company_id:tenant,source_type:'defect',id,active:true,version:'>0'});
+            return {data:reviewedItem?{item_id:reviewedItem}:null};
+          }
           assert.equal(table,'defect_product_aliases');
           assert.equal(state.product_name,'P');
           return {data:alias?{item_id:alias}:null};
         },
-        async limit(){
-          assert.equal(table,'defect_limit_samples');
-          assert.deepEqual(state,{item_id:'X',company_id:tenant,active:true});
-          return {data:samples};
+        async limit(n){
+          assert.equal(table,'defect_limit_catalog');
+          assert.ok(['ok','ng'].includes(state.kind));
+          assert.deepEqual(state,{item_id:'X',company_id:tenant,active:true,kind:state.kind});
+          assert.deepEqual(orders,[['priority',false],['updated_at',false]]);
+          assert.equal(n,120);
+          return {data:samples.filter(s=>s.kind===state.kind)};
         }
       };
     },
@@ -111,9 +124,102 @@ test('defect-only visual instructions do not affect document or 5S classificatio
   for(const type of ['doc','sos','defect']){
     const p=composeClassifyPrompt(type,{regionCrop:true});
     assert.equal(p.includes('마킹 확대 사진'),type==='defect');
+    assert.equal(p.includes('자동 수집 미확정 사례'),type==='defect');
+    assert.equal(p.includes('판정사유'),type==='defect');
     assert.equal(p.includes('"comparison"'),type==='defect');
     assert.equal(p.includes('(영역 crop)'),type!=='defect');
   }
+});
+
+test('confirmed part on target overrides legacy mapping, conflicts are explicit, own decision is never sent',async()=>{
+  const c=db({reviewedItem:'X',alias:'Y',logs:[],samples:[
+    {...correctedOk,id}, {...correctedNg,image_url:url}, {...correctedNg,id:'reupload'},
+  ]});
+  await assert.rejects(buildDefectEvidence(c,tenant,{...options,itemId:'Y',loadReference:prepared}),/관리자가 확인한 품번/);
+  const {references,content}=await buildDefectEvidence(c,tenant,{...options,loadReference:async(row,role)=>{
+    assert.ok(role==='target'||row.id==='reupload');
+    return {...await prepared(row,role),hash:'target-digest'};
+  }});
+  assert.equal(references.promptVersion,'defect-visual-2');
+  assert.equal(references.partSource,'reviewed');
+  assert.equal(references.itemId,'X');
+  assert.equal(references.samples.length,0);
+  assert.doesNotMatch(JSON.stringify(content),/금형 접합선|모서리 수축/);
+});
+
+test('supervisor flips both ways take precedence, suppress stale NG history and do not disclose names',async()=>{
+  const samples=[
+    {...ok,id:'foreign',company_id:'other',version:9},
+    {...ng,id:'wrong-part',item_id:'Y',version:4},
+    {...ng,id:'wrong-stage',version:3,process:'가공'},
+    {...ng,id:'archived',version:4,active:false},
+    ng,ok,correctedOk,correctedNg,
+  ];
+  const logs=[{...history[0],id:correctedOk.id},{...history[1],image_url:correctedOk.image_url},
+    {...history[2],id:'same-hash'},...history];
+  const calls=[];
+  const {references:r,content}=await buildDefectEvidence(db({samples,logs}),tenant,{...options,loadReference:async(row,role)=>{
+    calls.push(row.id);
+    const out=await prepared(row,role);
+    if(row.id==='same-hash')out.hash=correctedOk.id;
+    return out;
+  }});
+  assert.deepEqual(calls,[id,correctedOk.id,ok.id,correctedNg.id,ng.id,'same-hash',...history.map(h=>h.id)]);
+  assert.deepEqual(r.samples.map(s=>[s.id,s.source,s.version,s.kind,s.code]),[
+    [correctedOk.id,'defect',1,'ok',null],
+    [correctedNg.id,'good',2,'ng','A002']
+  ]);
+  assert.deepEqual(r.history.map(h=>h.id),['h0','h1','h2']);
+  const text=content.map(c=>c.text).join('\n');
+  assert.match(text,/관리자 확인 견본.*판정사유.*금형 접합선 허용/);
+  assert.match(text,/관리자 확인 견본.*판정사유.*모서리 수축 확인/);
+  assert.doesNotMatch(text,/manager-name|operator-name|supabase\.co|미확정/);
+  assert.equal(content.filter(c=>c.type==='image').length,7);
+});
+
+test('automatic examples are a last resort and marked provisional, prior approved cases win duplicate ties',async()=>{
+  const autoGood={...correctedNg,kind:'ok',version:0,priority:1};
+  const autoDefect={...correctedOk,kind:'ng',version:0,priority:1};
+  const samples=[autoGood,ok,autoDefect];
+  const o={...options,loadReference:prepared};
+  const {references,content}=await buildDefectEvidence(db({samples}),tenant,o);
+  assert.deepEqual(references.samples.map(s=>s.id),[ok.id,autoDefect.id]);
+  assert.ok(references.warnings.some(s=>s.includes('확인 전')));
+  assert.match(JSON.stringify(content),/자동 수집 미확정 사례/);
+  assert.doesNotMatch(JSON.stringify(content),/금형 접합선|모서리 수축/);
+
+  const duplicate={...history[0],id:autoDefect.id,image_url:autoDefect.image_url};
+  const confirmed=await buildDefectEvidence(db({samples:[autoDefect],logs:[duplicate]}),tenant,o);
+  assert.equal(confirmed.references.samples.length,0);
+  assert.equal(confirmed.references.history[0].id,autoDefect.id);
+  const samePhoto=await buildDefectEvidence(db({samples:[autoDefect],logs:[history[0]]}),tenant,{
+    ...options,loadReference:async(row,role)=>({...await prepared(row,role),hash:role==='target'?id:'same-photo'}),
+  });
+  assert.equal(samePhoto.references.samples.length,0);
+  assert.equal(samePhoto.references.history[0].id,history[0].id);
+});
+
+test('same UUID across source tables loads separate images with trusted paths and retains mark signatures',async()=>{
+  const reads=[];
+  const c=db();
+  c.storage={from(bucket){
+    assert.equal(bucket,'defect-images');
+    return {download:async path=>{
+      reads.push(path);
+      return {data:new Blob([real])};
+    }};
+  }};
+  const load=referenceLoader(c,tenant);
+  const sample={...correctedOk,id:'shared-id',image_url:url,marking_data:[mark]};
+  const other={...correctedNg,id:sample.id};
+  const a=await load(sample,'sample');
+  const b=await load(other,'sample');
+  assert.equal(a.signature.focus.length,1);
+  assert.equal(b.signature.focus.length,0);
+  assert.equal(await load(other,'sample'),b);
+  await assert.rejects(load({...other,company_id:'other'},'sample'),/출처/);
+  await assert.rejects(load({...other,image_url:url},'sample'),/사진 경로/);
+  assert.deepEqual(reads,['A001/example.jpg','good/good_1234.jpg']);
 });
 
 test('SDK request joins the correct images in single and batch mode, with no external network',async t=>{
@@ -126,6 +232,8 @@ test('SDK request joins the correct images in single and batch mode, with no ext
   });
   const posts=[];
   const hist={...report,id:'00000000-0000-4000-8000-000000000009',image_url:url.replace('example.jpg','historic.jpg'),final_code:'A002'};
+  const reviewed={...correctedOk,image_url:url.replace('example.jpg','corrected.jpg'),marking_data:[mark]};
+  let includeReviews=false;
   const request=async(input,init={})=>{
     const u=new URL(input?.url||input);
     const path=u.pathname;
@@ -135,30 +243,48 @@ test('SDK request joins the correct images in single and batch mode, with no ext
     }
     assert.equal(u.origin,base);
     if(path.startsWith('/storage/v1/')){
-      const light=path.includes('historic')?2:path.includes('/ng1.')?10:path.includes('/ok1.')?16:0;
+      const light=path.includes('historic')?2:path.includes('/ng1.')?10:path.includes('/ok1.')?16:
+        path.includes('corrected')?20:path.includes('/good/')?26:0;
       return new Response(await pic(light),{headers:{'content-type':'image/jpeg'}});
     }
     const one=row=>Response.json(init.headers?.get?.('Accept')==='application/vnd.pgrst.object+json'?row:[row]);
     if(path==='/rest/v1/company')return one({id:tenant});
     if(path==='/rest/v1/defect_reports')return u.searchParams.has('id')?one(report):Response.json([]);
     if(path==='/rest/v1/defect_product_aliases')return one({item_id:'X'});
-    if(path==='/rest/v1/defect_limit_samples')return Response.json([ok,ng]);
+    if(path==='/rest/v1/defect_limit_catalog'){
+      if(u.searchParams.has('id'))return Response.json([]);
+      const rows=includeReviews?[ok,ng,reviewed,correctedNg]:[ok,ng];
+      return Response.json(rows.filter(s=>u.searchParams.get('kind')==='eq.'+s.kind));
+    }
     if(path==='/rest/v1/rpc/defect_review_candidates')return Response.json([hist]);
-    if(path==='/rest/v1/ai_correction_log')return Response.json([]);
+    if(path==='/rest/v1/defect_limit_text_examples')return Response.json([]);
     throw new Error('Unexpected request '+path);
   };
   globalThis.fetch=request;
   const { classifyPhoto,classifyPhotosBatch }=await import('../lib/classifyService.js');
   const a=await classifyPhoto(url,'defect',{...options,productName:'P'});
   const [b]=await classifyPhotosBatch([{id,imageUrl:url,productName:'P',processHint:'주조'}],'defect');
-  assert.equal(posts.length,2);
-  for(const r of [a,b]){
+  includeReviews=true;
+  const c=await classifyPhoto(url,'defect',{...options,productName:'P'});
+  const [d]=await classifyPhotosBatch([{id,imageUrl:url,productName:'P',processHint:'주조'}],'defect');
+  assert.equal(posts.length,4);
+  for(const r of [a,b,c,d]){
     assert.equal(r.references.itemId,'X');
     assert.equal(r.references.history.length,1);
     assert.equal(r.references.samples.length,2);
     assert.equal(r.references.focusCount,1);
     assert.equal(r.needsReview,true);
     assert.equal(r.location,'왼쪽');assert.equal(r.comparison,'표면 모양 차이');
+  }
+  for(const r of [a,b])assert.deepEqual(r.references.samples.map(s=>s.source),['manual','manual']);
+  for(const r of [c,d]){
+    assert.deepEqual(r.references.samples.map(s=>[s.source,s.kind]),[['defect','ok'],['good','ng']]);
+  }
+  for(const body of posts.slice(2)){
+    const text=body.messages[0].content.map(p=>p.text).join('\n');
+    assert.match(text,/금형 접합선 허용/);
+    assert.match(text,/모서리 수축 확인/);
+    assert.doesNotMatch(text,/manager-name|operator-name|corrected\.jpg|good_1234\.jpg/);
   }
   for(const body of posts){
     assert.match(body.system,/마킹 확대 사진/);

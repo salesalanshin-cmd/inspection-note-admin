@@ -1,10 +1,12 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { ImagePlus, Images, Link2, RefreshCw, RotateCcw, Search, ZoomIn } from 'lucide-react';
+import { History, ImagePlus, Images, Link2, RefreshCw, RotateCcw, ScanLine, Search, ZoomIn } from 'lucide-react';
 import PageHeader from '../../components/PageHeader';
 import { notifyAction } from '../../lib/actionFeedback';
 import SampleDialog from './SampleDialog';
+import CatalogPanel from './CatalogPanel';
+import ReviewDialog from './ReviewDialog';
 import {
   API, AiNotice, DefectOptions, KINDS, KindBadge, PROCESSES, Photo,
   createdDate, defectLabel, imageUrl, input, primary, secondary,
@@ -12,6 +14,12 @@ import {
 
 const defaultFilters = { kind: '', process: '', defect_code: '', status: 'active' };
 const panel = 'rounded-xl border border-border bg-surface shadow-card';
+const tabs = [
+  ['auto', '자동 견본', ScanLine],
+  ['samples', '견본 목록', Images],
+  ['mappings', '과거 품명 연결', Link2],
+  ['history', '변경 이력·교육·MES', History],
+];
 
 function SampleCard({ sample, onOpen }) {
   return (
@@ -113,7 +121,7 @@ function Mappings({ data, filters, onFilter, onEdit, onSearch }) {
 }
 
 export default function LimitSamplesPage() {
-  const [tab, setTab] = useState('samples');
+  const [tab, setTab] = useState('auto');
   const [term, setTerm] = useState('');
   const [query, setQuery] = useState('');
   const [filters, setFilters] = useState(defaultFilters);
@@ -123,6 +131,7 @@ export default function LimitSamplesPage() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [dialog, setDialog] = useState(null);
+  const [review, setReview] = useState(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -159,6 +168,7 @@ export default function LimitSamplesPage() {
 
   function saved(message, itemId) {
     setDialog(null);
+    setReview(null);
     notifyAction(message);
     if (itemId) search(itemId, true);
     else setRefresh((n) => n + 1);
@@ -178,13 +188,13 @@ export default function LimitSamplesPage() {
     (!filters.defect_code || filters.defect_code === s.defect_code)
   );
   const samplesTab = tab === 'samples';
-  const tabStyle = (selected) => 'inline-flex min-h-11 items-center gap-2 border-b-2 px-3 text-sm font-semibold ' +
+  const tabStyle = (selected) => 'inline-flex min-h-11 items-center justify-center gap-1.5 border-b-2 px-1 py-1 text-sm font-semibold sm:px-3 ' +
     (selected ? 'border-accent text-accent' : 'border-transparent text-muted hover:text-text');
 
   return (
     <>
       <PageHeader eyebrow="품질 관리" title="품번별 한도견본 관리"
-        description="품번별로 허용한도와 불량한도 사진을 등록하고 판정 기준과 개정 이력을 확인합니다."
+        description="자주검사와 불량기록 사진을 자동으로 모아 품번별 판정 기준과 변경 이력을 관리합니다."
         actions={
           <>
             <button type="button" className={secondary} aria-label="새로고침" title="새로고침"
@@ -198,13 +208,13 @@ export default function LimitSamplesPage() {
         } />
       <div className="space-y-4 p-4 sm:px-6 lg:px-8">
         <AiNotice />
-        <div className="flex gap-2 border-b border-border" role="group" aria-label="관리 항목">
-          <button type="button" className={tabStyle(samplesTab)} aria-pressed={samplesTab} onClick={() => setTab('samples')}>
-            <Images size={18} aria-hidden="true" />견본 목록
-          </button>
-          <button type="button" className={tabStyle(!samplesTab)} aria-pressed={!samplesTab} onClick={() => setTab('mappings')}>
-            <Link2 size={18} aria-hidden="true" />과거 품명 연결
-          </button>
+        <div className="grid grid-cols-2 gap-x-1 border-b border-border sm:flex sm:flex-wrap" role="group" aria-label="관리 항목">
+          {tabs.map(([key, title, Icon]) => (
+            <button key={key} type="button" className={tabStyle(tab === key)} aria-pressed={tab === key}
+              onClick={() => setTab(key)}>
+              <Icon size={17} aria-hidden="true" className="hidden shrink-0 sm:inline" />{title}
+            </button>
+          ))}
         </div>
         {samplesTab && (
           <div className={panel + ' flex flex-wrap gap-2 p-3'}>
@@ -235,7 +245,9 @@ export default function LimitSamplesPage() {
             </button>
           </div>
         )}
-        {loading ? (
+        {tab === 'auto' || tab === 'history' ? (
+          <CatalogPanel key={tab} view={tab} refresh={refresh} onEdit={setReview} onSaved={saved} />
+        ) : loading ? (
           <p role="status" className="p-8 text-center text-muted">불러오는 중…</p>
         ) : error ? (
           <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-dangerSoft p-4 text-danger">
@@ -273,7 +285,11 @@ export default function LimitSamplesPage() {
         )}
       </div>
       {dialog && (
-        <SampleDialog {...dialog} samples={data.samples} onClose={() => setDialog(null)} onSaved={saved} />
+        <SampleDialog {...dialog} samples={data.samples} onClose={() => setDialog(null)} onSaved={saved}
+          onReview={(sample) => { setDialog(null); setReview(sample); }} />
+      )}
+      {review && (
+        <ReviewDialog row={review} data={data} onClose={() => setReview(null)} onSaved={saved} />
       )}
     </>
   );

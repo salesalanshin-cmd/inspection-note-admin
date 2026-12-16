@@ -1,0 +1,131 @@
+import { useState } from 'react';
+import ImageZoom from '../../components/ImageZoom';
+import { DefectOptions, defectLabel } from './shared';
+import {
+  Change, Pager, RecordDialog, Result, control, label, photoUrl,
+  resultLabel, sourceLabel, timestamp, useCatalog, useCatalogSave,
+} from './catalog';
+
+function PreviousReviews({ row }) {
+  const [page, setPage] = useState(1);
+  const { value, error } = useCatalog({ view: 'history', source: row.source_type, source_id: row.id }, page);
+  return (
+    <section className="mt-5 space-y-3 border-t border-border pt-4" aria-label="사진별 변경 이력">
+      <h3 className="font-bold">이 사진의 변경 이력 {value && <span className="text-muted">{value.total}건</span>}</h3>
+      {error ? <p role="alert" className="text-sm text-danger">{error}</p>
+        : !value ? <p role="status" className="text-sm text-muted">이력을 불러오는 중…</p>
+          : value.rows.length === 0 ? <p className="text-sm text-muted">저장된 판정 이력이 없습니다.</p> : (
+            <>
+              {value.rows.map((event) => (
+                <div key={event.id} className="space-y-2 rounded-xl bg-surface2 p-3 text-sm">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <Change event={event} />
+                    <p className="text-xs text-muted">{timestamp(event.created_at)} · {event.manager}</p>
+                  </div>
+                  {event.available === false && <p className="text-xs text-warn">현재 사진과 원본이 다른 이력입니다.</p>}
+                  <p className="whitespace-pre-line">{event.reason}</p>
+                </div>
+              ))}
+              <Pager value={value} page={page} onPage={setPage} />
+            </>
+          )}
+    </section>
+  );
+}
+
+export default function ReviewDialog({ row, data, onClose, onSaved }) {
+  const [kind, setKind] = useState(row.kind);
+  const [item, setItem] = useState(row.item_id || '');
+  const { error, setError, saving, save } = useCatalogSave(onSaved);
+  const fixed = row.source_type === 'manual' || !!row.fixed_item_id;
+  const items = new Set([
+    ...(data?.samples || []).map((s) => s.item_id),
+    ...(data?.mappings || []).map((m) => m.item_id),
+  ].filter(Boolean));
+
+  function submit(e) {
+    e.preventDefault();
+    const form = new FormData(e.currentTarget);
+    const manager = form.get('manager').trim();
+    const reason = form.get('reason').trim();
+    const item_id = item.trim();
+    if (!manager || !reason) return setError('판정한 관리자 이름과 판정 근거를 입력하세요.');
+    if (!item_id && row.item_id) return setError('기존 품번을 확인하세요.');
+    if (!row.stamp) return setError('견본 상태를 확인할 수 없습니다. 새로고침 후 다시 시도하세요.');
+    save('POST', {
+      source_type: row.source_type, id: row.id, stamp: row.stamp, kind, item_id,
+      defect_code: kind === 'ng' ? form.get('defect_code') || null : null, manager, reason,
+    }, item_id ? '판정을 저장했습니다. 이후 같은 품번의 AI 판정에 우선 참고합니다.'
+      : '판정을 저장했습니다. 품번을 지정하면 AI가 참고할 수 있습니다.');
+  }
+
+  return (
+    <RecordDialog large title="견본 판정 확인·변경" action="판정 저장"
+      onClose={onClose} onSubmit={submit} saving={saving} error={error}>
+      <div className="grid items-start gap-5 md:grid-cols-[minmax(0,1.25fr)_minmax(17rem,1fr)]">
+        <div className="min-w-0 space-y-2 md:sticky md:top-0">
+          <div className="h-[38dvh] overflow-hidden rounded-xl bg-surface2 md:h-[53dvh]">
+            <ImageZoom url={new URL(photoUrl(row), window.location.origin).href} alt="판정 대상 사진" enableScaleControls />
+          </div>
+          <p className="flex flex-wrap items-center gap-2 text-sm">
+            현재 <Result kind={row.kind} />
+            {row.defect_code && <span>{defectLabel(row.defect_code)}</span>}
+            {row.original_kind && row.original_kind !== row.kind && (
+              <span className="text-muted">최초 {resultLabel[row.original_kind]}</span>
+            )}
+          </p>
+          <p className="text-sm text-muted">
+            {[sourceLabel[row.source_type], row.product_name, row.process !== '없음' && row.process,
+              row.lot_no && 'LOT ' + row.lot_no, row.worker_name, timestamp(row.created_at)].filter(Boolean).join(' · ')}
+          </p>
+          {row.note && <p className="whitespace-pre-line text-sm">{row.note}</p>}
+        </div>
+        <div className="grid min-w-0 gap-3">
+          <fieldset className="grid grid-cols-2 gap-2">
+            <legend className="mb-1 text-sm font-semibold">관리자 판정</legend>
+            {Object.entries(resultLabel).map(([key, text]) => (
+              <label key={key} className={'flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-xl border font-bold ' +
+                (kind !== key ? 'border-border text-muted' : key === 'ok'
+                  ? 'border-accent bg-accentSoft text-accent' : 'border-danger bg-dangerSoft text-danger')}>
+                <input type="radio" name="kind" value={key} checked={kind === key} onChange={() => setKind(key)}
+                  className={key === 'ok' ? 'accent-accent' : 'accent-danger'} />
+                {text}
+              </label>
+            ))}
+          </fieldset>
+          {kind === 'ng' && (
+            <label className={label}>
+              <span>불량 코드 (선택)</span>
+              <select name="defect_code" className={control} defaultValue={row.defect_code || ''}>
+                <option value="">미지정</option>
+                <DefectOptions />
+              </select>
+            </label>
+          )}
+          <label className={label}>
+            <span>품번{fixed ? ' (원본 품번 고정)' : !row.item_id && ' (선택)'}</span>
+            <input name="item_id" value={item} onChange={(e) => setItem(e.target.value)} list="catalog-items"
+              className={control + (fixed ? ' bg-surface2 text-muted' : '')} maxLength={80}
+              disabled={fixed} required={!!row.item_id} placeholder="MES 품번을 입력하거나 선택하세요." />
+            <datalist id="catalog-items">{[...items].map((id) => <option key={id} value={id} />)}</datalist>
+          </label>
+          <label className={label}>
+            <span>판정 관리자</span>
+            <input name="manager" required className={control} maxLength={60} autoComplete="off" placeholder="본인 이름 입력" />
+          </label>
+          <label className={label}>
+            <span>판정 근거</span>
+            <textarea name="reason" className={control + ' py-2'} rows={3} required maxLength={500}
+              placeholder="교육 자료와 MES에 공유할 판정 위치와 이유를 적어 주세요. 개인정보는 제외하세요." />
+          </label>
+          <p className={'rounded-xl p-3 text-sm ' + (item.trim() ? 'bg-accentSoft text-accent' : 'bg-warnSoft text-warn')}>
+            {item.trim() ? '이후 같은 품번을 AI로 판정할 때 관리자가 확인한 견본을 우선 참고합니다.'
+              : '품번을 지정하기 전까지 AI 비교에서 제외됩니다.'}
+            {' '}견본 판정과 변경 이력만 저장합니다. 검사 원본과 MES 실적은 그대로 유지됩니다.
+          </p>
+        </div>
+      </div>
+      <PreviousReviews row={row} />
+    </RecordDialog>
+  );
+}

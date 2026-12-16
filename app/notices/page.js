@@ -203,6 +203,7 @@ export default function NoticesPage() {
   const [detailLoading, setDetailLoading] = useState(false);
 
   const [editOpen, setEditOpen] = useState(false);
+  const [training, setTraining] = useState(null);
   const [editMode, setEditMode] = useState('create');
   const [saving, setSaving] = useState(false);
   const [deleteConfirm, setDeleteConfirm] = useState(false);
@@ -253,6 +254,19 @@ export default function NoticesPage() {
       setLoading(true);
       try {
         await loadList();
+        const trainingId = new URLSearchParams(window.location.search).get('training');
+        if (trainingId && !cancelled) {
+          const response = await fetch('/api/limit-samples/catalog/training?id=' + encodeURIComponent(trainingId),
+            { cache: 'no-store' });
+          const draft = await response.json();
+          if (cancelled) return;
+          if (response.ok && draft.body && draft.title) {
+            setTraining({ ...draft, id: trainingId });
+            setEditMode('create');
+            setEditOpen(true);
+            window.history.replaceState(null, '', window.location.pathname);
+          } else notifyAction(draft?.error || '교육 공지 초안을 불러오지 못했습니다.', 'warning');
+        }
       } catch (err) {
         if (!cancelled) setError(err?.message || '불러오기에 실패했습니다.');
       } finally {
@@ -301,6 +315,7 @@ export default function NoticesPage() {
   }
 
   function openCreate() {
+    setTraining(null);
     setEditMode('create');
     setEditOpen(true);
   }
@@ -315,6 +330,11 @@ export default function NoticesPage() {
     try {
       let savedId;
       if (editMode === 'create') {
+        if (training) {
+          const response = await fetch('/api/limit-samples/catalog/training?id=' + encodeURIComponent(training.id),
+            { cache: 'no-store' });
+          if (!response.ok) throw new Error('교육 기준의 최신 판정을 다시 확인해 주세요.');
+        }
         const thread = await createNotice({
           title,
           body,
@@ -492,8 +512,9 @@ export default function NoticesPage() {
       <NoticeEditModal
         open={editOpen}
         mode={editMode}
-        initialTitle={editMode === 'edit' ? detailRow?.title || '' : ''}
-        initialBody={editMode === 'edit' ? detailBody : ''}
+        initialTitle={editMode === 'edit' ? detailRow?.title || '' : training?.title || ''}
+        initialBody={editMode === 'edit' ? detailBody : training?.body || ''}
+        trainingDraft={editMode === 'create' && Boolean(training)}
         readCount={editMode === 'edit' ? detailRow?.readCount || 0 : 0}
         authorOptions={authorOptions}
         workerDirectory={workerDirectory}

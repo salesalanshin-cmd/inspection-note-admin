@@ -17,6 +17,7 @@ export default function NoticeEditModal({
   mode = 'create',
   initialTitle = '',
   initialBody = '',
+  trainingDraft = false,
   readCount = 0,
   authorOptions = [],
   workerDirectory = [],
@@ -81,12 +82,15 @@ export default function NoticeEditModal({
           onCancel={onClose}
           onConfirm={handleSave}
           cancelLabel="취소"
-          confirmLabel={saving ? '저장 중...' : '저장'}
+          confirmLabel={saving ? '저장 중...' : trainingDraft ? '앱 공지 게시' : '저장'}
           confirmDisabled={saving}
         />
       }
     >
       <div className="space-y-4 px-4 py-5 md:px-6">
+        {trainingDraft && <p className="rounded-xl bg-accentSoft p-3 text-sm">
+          전체 작업자에게 공개될 교육 공지 초안입니다. 개인정보와 내용을 검토한 후 게시하세요. 사진은 첨부되지 않습니다.
+        </p>}
         {isEdit && readCount > 0 ? (
           <div className="rounded-xl border border-warn/30 bg-warnSoft px-3 py-3 text-sm text-text">
             이미 {readCount}명이 확인했습니다. 내용을 크게 바꾸려면 새 공지를

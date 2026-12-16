@@ -2,6 +2,7 @@ import { DEFECT_CODE_LABELS } from '../lib/constants';
 
 const PART_SOURCES = {
   record: '저장된 품번',
+  reviewed: '관리자 확인 품번',
   mapping: '제품명 매핑',
   input: '입력한 품번',
 };
@@ -9,7 +10,7 @@ const PART_SOURCES = {
 export function DefectAiNotice({ id }) {
   return (
     <p id={id} className="text-xs leading-relaxed text-muted">
-      판정 시 전체 사진을 외부 AI에 전송합니다. 마킹 확대 사진과 같은 품번의 한도견본·과거 불량 사진이 있으면 함께 전송해 비교합니다.{' '}
+      판정 시 전체 사진과 마킹 확대 사진을 외부 AI에 전송합니다. 같은 품번의 한도견본, 자주검사·불량 사진과 관리자 판정 사유가 있으면 함께 전송해 비교합니다.{' '}
       <a href="/limit-samples" target="_blank" rel="noopener noreferrer" className="font-medium text-accent underline">
         한도견본·품번 매핑
       </a>
@@ -40,16 +41,20 @@ export default function DefectAiReferences({ result }) {
       ) : null}
       {counts.length > 0 && <p>{counts.join(' · ')}</p>}
       {Array.isArray(samples) && samples.map((sample) => (
-        <p key={sample.id}>
+        <p key={`${sample.source}-${sample.id}`}>
           <a
-            href={`/api/limit-samples/image?id=${encodeURIComponent(sample.id)}`}
+            href={`/api/limit-samples/catalog/image?source=${encodeURIComponent(sample.source || 'manual')}&id=${encodeURIComponent(sample.id)}`}
             target="_blank"
             rel="noopener noreferrer"
             className="font-medium text-accent underline"
           >
-            {sample.kind === 'ok' ? '허용한도(OK)' : '불량한도(NG)'} 견본
+            {sample.kind === 'ok' ? '양품(OK)' : '불량(NG)'} 견본
             {sample.revision != null && ` · 개정 ${sample.revision}`}
           </a>
+          {' · '}{sample.version > 0 ? `관리자 확인 ${sample.version}회` :
+            sample.source === 'good' || sample.source === 'defect' ? '자동 수집 · 미확정' : '수동 등록'}
+          {sample.code && ` · ${sample.code} ${DEFECT_CODE_LABELS[sample.code] || ''}`}
+          {Number.isFinite(sample.similarity) && ` · 사진 유사도 ${Math.round(sample.similarity * 100)}%`}
           {sample.note && ` — ${sample.note}`}
         </p>
       ))}
