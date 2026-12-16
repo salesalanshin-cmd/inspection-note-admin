@@ -3,6 +3,7 @@
 import { notifyAction } from '../../lib/actionFeedback';
 
 import { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import { useReports } from '../../lib/useReports';
 import { defectLabel, DEFECT_CODE_LABELS } from '../../lib/constants';
 import { parseMarkingData } from '../../lib/markingData';
@@ -28,6 +29,7 @@ import PageHeader from '../../components/PageHeader';
 import ListTruncationNotice from '../../components/ListTruncationNotice';
 import SignedImage from '../../components/SignedImage';
 import DefectEditModal from '../../components/DefectEditModal';
+import { DefectAiNotice } from '../../components/DefectAiReferences';
 import BatchClassifyReviewModal from '../../components/BatchClassifyReviewModal';
 import BatchClassifyProgress from '../../components/BatchClassifyProgress';
 import ConfirmDialog from '../../components/ConfirmDialog';
@@ -218,7 +220,7 @@ export default function DefectsPage() {
     const failed = responses.find((r) => r.error);
     if (failed?.error) throw new Error(failed.error.message);
 
-    await Promise.all(
+    const logFailures = await Promise.all(
       updates.map((u) => {
         const record = recordsById.get(u.id);
         return insertAiCorrectionLog({
@@ -239,6 +241,7 @@ export default function DefectsPage() {
       })
     );
 
+    if (logFailures.some(Boolean)) notifyAction('불량 기록은 수정했지만 일부 판정 이력을 확인할 수 없습니다.', 'warning');
     clearAll();
     refetch();
   }
@@ -327,7 +330,12 @@ export default function DefectsPage() {
 
   return (
     <div>
-      <PageHeader eyebrow="RECORDS" title="불량 기록" description={`총 ${filtered.length}건`} />
+      <PageHeader
+        eyebrow="RECORDS"
+        title="불량 기록"
+        description={`총 ${filtered.length}건`}
+        actions={<Link href="/limit-samples" className={actionBtnClass}>한도견본·품번 매핑</Link>}
+      />
 
       {truncated ? (
         <div className="px-4 pt-3 md:px-8">
@@ -344,7 +352,7 @@ export default function DefectsPage() {
         </div>
       ) : null}
 
-      <div className="space-y-6 px-4 pb-8 pt-4 md:px-8">
+      <div className={`space-y-6 px-4 pt-4 md:px-8 ${selectedCount ? 'pb-64 sm:pb-40' : 'pb-8'}`}>
         <div className="shrink-0 space-y-3 bg-bg pb-4">
           <FilterToolbar
             primary={<DateRangePicker value={dateRange} onChange={setDateRange} />}
@@ -497,6 +505,9 @@ export default function DefectsPage() {
                   <div className="font-medium text-text">
                     {(d.worker_name && (displayMap.get(d.worker_name) || d.worker_name)) || '작업자 미상'}
                   </div>
+                  <div className="mt-0.5 truncate text-muted" title={d.item_id || undefined}>
+                    품번 {String(d.item_id ?? '').trim() || '미등록'}
+                  </div>
                   {d.product_name ? (
                     <div className="mt-0.5 truncate text-muted" title={d.product_name}>
                       {d.product_name}
@@ -562,9 +573,13 @@ export default function DefectsPage() {
 
       {selectedCount > 0 && !batchProgress ? (
         <GalleryFloatingBar count={selectedCount}>
+          <div className="order-last min-w-[calc(100vw-5rem)] basis-full text-center sm:min-w-[32rem]">
+            <DefectAiNotice id="defect-batch-notice" />
+          </div>
           <button
             type="button"
             onClick={handleBatchClassify}
+            aria-describedby="defect-batch-notice"
             className={exportBtnClass}
           >
             AI 일괄판정

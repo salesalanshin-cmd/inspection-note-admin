@@ -1,9 +1,11 @@
 import { NextResponse } from 'next/server';
+import { requireInspectionAdmin } from '../../../lib/inspection/adminHttp.js';
 import { classifyPhotosBatch } from '../../../lib/classifyService';
 
 export const maxDuration = 60;
 
 export async function POST(request) {
+  if (!requireInspectionAdmin(request)) return NextResponse.json({ error: '인증이 필요합니다.' }, { status: 401 });
   let body;
   try {
     body = await request.json();
@@ -22,6 +24,9 @@ export async function POST(request) {
     );
   }
 
+  if (codeSet === 'defect' && items.length > 8) {
+    return NextResponse.json({ error: '불량사진은 8건씩 요청해 주세요.' }, { status: 400 });
+  }
   for (const item of items) {
     if (!item?.id || !item?.imageUrl) {
       return NextResponse.json(
@@ -37,6 +42,10 @@ export async function POST(request) {
     return NextResponse.json({ results });
   } catch (err) {
     // eslint-disable-next-line no-console
+    if (codeSet === 'defect') {
+      console.error('[classify-photos-batch]', err?.name, err?.status);
+      return NextResponse.json({error:'불량사진 판정에 실패했습니다. 기록과 사진을 확인해 주세요.'}, { status: 500 });
+    }
     console.error('[classify-photos-batch]', err);
     return NextResponse.json(
       { error: err.message || 'Batch classification failed' },

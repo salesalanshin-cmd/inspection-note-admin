@@ -5,6 +5,7 @@ import { notifyAction } from '../lib/actionFeedback';
 import { useMemo, useState } from 'react';
 import SignedImage from './SignedImage';
 import { SimilarCorrectionNotes } from './AiSuggestionBanner';
+import DefectAiReferences from './DefectAiReferences';
 import { CONFIDENCE_LABELS, getCodeLabel } from '../lib/constants';
 import { getDisplayName } from '../lib/analytics';
 import ModalShell, { ModalFooterActions } from './ModalShell';
@@ -130,6 +131,9 @@ export default function BatchClassifyReviewModal({
           const displayName = record?.worker_name
             ? getDisplayName(record.worker_name, workerDirectory)
             : null;
+          const itemLabel = codeSet === 'defect' ? (
+            <span className="break-all text-muted">품번 {String(record?.item_id ?? '').trim() || '미등록'}</span>
+          ) : null;
           const needsReview = r.needsReview === true || r.confidence === 'low';
           const rowClass = needsReview
             ? 'border-warn/40 bg-warnSoft/30'
@@ -142,6 +146,7 @@ export default function BatchClassifyReviewModal({
                 className="rounded-xl border border-danger/30 bg-dangerSoft/20 p-3 text-xs"
               >
                 <span className="font-medium text-text">{displayName || r.id}</span>
+                {itemLabel && <span className="ml-2">{itemLabel}</span>}
                 <span className="ml-2 text-danger">판정 실패: {r.error}</span>
               </div>
             );
@@ -161,6 +166,7 @@ export default function BatchClassifyReviewModal({
               <div className="min-w-0 flex-1 space-y-2">
                 <div className="flex flex-wrap items-center gap-2 text-xs">
                   <span className="font-medium text-text">{displayName || '작업자 미상'}</span>
+                  {itemLabel}
                   {r.code ? (
                     <span className="text-muted">
                       AI: {r.code} ({getCodeLabel(codeSet, r.code)}) · 확신도:{' '}
@@ -176,6 +182,7 @@ export default function BatchClassifyReviewModal({
                   ) : null}
                 </div>
                 {r.reason ? <p className="break-words text-[11px] leading-relaxed text-muted">{r.reason}</p> : null}
+                {codeSet === 'defect' && <DefectAiReferences result={r} />}
                 <SimilarCorrectionNotes
                   codeSet={codeSet}
                   items={r.similarCorrections}

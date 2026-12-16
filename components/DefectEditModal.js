@@ -23,6 +23,7 @@ import { lookupWorkerProcess, resolveProcessHint } from '../lib/processHint';
 import AiClassifyStatus from './AiClassifyStatus';
 import AiMismatchDialog from './AiMismatchDialog';
 import AiSuggestionBanner from './AiSuggestionBanner';
+import DefectAiReferences, { DefectAiNotice } from './DefectAiReferences';
 import EditableMarkerOverlay from './EditableMarkerOverlay';
 import ImageZoom from './ImageZoom';
 import ModalShell, { ModalFooterActions } from './ModalShell';
@@ -64,6 +65,12 @@ export default function DefectEditModal({
   const [productName, setProductName] = useState(() =>
     report.product_name ? String(report.product_name) : ''
   );
+  const savedItemId = String(report.item_id ?? '').trim();
+  const [itemId, setItemId] = useState(savedItemId);
+  const trimmedItemId = itemId.trim();
+  const itemIdChanged = trimmedItemId !== savedItemId;
+  const saveItemFirst = Boolean(savedItemId) && itemIdChanged;
+  const invalidItemId = trimmedItemId.length > 80 || /\p{Cc}/u.test(trimmedItemId);
   const [markers, setMarkers] = useState(() => cloneMarkingData(report.marking_data));
   const originalMarkers = useRef(cloneMarkingData(report.marking_data));
   const [saving, setSaving] = useState(false);
@@ -95,12 +102,22 @@ export default function DefectEditModal({
       ? report.image_width / report.image_height
       : 4 / 3;
 
-  function handleResetMarkings() {
-    const restored = cloneMarkingData(originalMarkers.current);
-    setMarkers(restored);
+  function clearAiResult() {
+    setPendingAi(null);
+    setCorrectionReason(null);
+    setAiSuggestion(null);
+    setAiCompletedAt(null);
+    aiCompletedAtRef.current = null;
+  }
+
+  function updateMarkers(next) {
+    if (classifying || saving) return;
+    clearAiResult();
+    setMarkers(next);
   }
 
   async function handleAiClassify() {
+    if (invalidItemId || saveItemFirst) return;
     if (!report.image_url) {
       setError('분석할 이미지가 없습니다.');
       return;
@@ -108,14 +125,16 @@ export default function DefectEditModal({
 
     setClassifying(true);
     setError(null);
-    setPendingAi(null);
-    setCorrectionReason(null);
+    clearAiResult();
     try {
       const processHint = resolveProcessHint({
         defectStage: report.defect_stage,
         workerProcess: lookupWorkerProcess(workerDirectory, report.worker_name),
       });
       const result = await requestClassifyPhoto(report.image_url, 'defect', {
+        reportId: report.id,
+        itemId: trimmedItemId,
+        markingData: markersRef.current,
         productName: productNameRef.current,
         processHint,
       });
@@ -125,6 +144,9 @@ export default function DefectEditModal({
         code: normalized,
         confidence: result.confidence,
         reason: result.reason,
+        location: result.location,
+        comparison: result.comparison,
+        references: result.references,
         needsReview: result.needsReview === true,
         processHint: result.processHint || processHint,
         productName: String(productNameRef.current || '').trim() || undefined,
@@ -195,6 +217,7 @@ export default function DefectEditModal({
 
   async function handleSave() {
     setError(null);
+    if (invalidItemId) return;
 
     const nextCode = codeRef.current;
     const nextMarkers = markersRef.current;
@@ -210,6 +233,7 @@ export default function DefectEditModal({
       defect_code: nextCode,
       defect_type: DEFECT_CODE_LABELS[nextCode],
       product_name: nextProductName,
+      ...(itemIdChanged ? { item_id: trimmedItemId || null } : {}),
       marking_data: Array.isArray(nextMarkers) ? nextMarkers : [],
       marking_count: Array.isArray(nextMarkers) ? nextMarkers.length : 0,
       ai_suggested_code: nextAi?.code ?? report.ai_suggested_code ?? null,
@@ -224,7 +248,7 @@ export default function DefectEditModal({
       .update(payload)
       .eq('id', report.id)
       .eq('company_id', companyId)
-      .select('id, defect_code, defect_type, product_name')
+      .select('id, defect_code, defect_type, product_name, item_id')
       .maybeSingle();
 
     if (updateError) {
@@ -262,7 +286,7 @@ export default function DefectEditModal({
     // 이번 세션에서 AI 판정을 실행한 경우만 이력에 AI 필드 기록
     const sessionAi = nextAi;
     const wasAiAccepted = resolveWasAiAccepted(!!sessionAi, sessionAi?.code, nextCode);
-    await insertAiCorrectionLog({
+    const logError = await insertAiCorrectionLog({
       sourceTable: 'defect_reports',
       sourceId: report.id,
       codeSet: 'defect',
@@ -275,12 +299,16 @@ export default function DefectEditModal({
       workerName: report.worker_name || null,
       correctionReason: wasAiAccepted === false ? correctionReasonRef.current : null,
       productName: nextProductName,
-      itemId: report.item_id,
+      itemId: data.item_id,
       aiRunAt: sessionAi ? aiCompletedAtRef.current : null,
     });
 
     setSaving(false);
-    notifyAction('불량 기록을 수정했습니다.');
+    if (logError) {
+      notifyAction('불량 기록은 수정했지만 판정 이력을 저장하지 못했습니다.', 'warning');
+    } else {
+      notifyAction('불량 기록을 수정했습니다.');
+    }
     onSaved?.(data);
     onClose?.();
   }
@@ -299,7 +327,7 @@ export default function DefectEditModal({
       }}
       cancelLabel="취소"
       confirmLabel={saving ? '저장 중...' : '저장'}
-      confirmDisabled={saving || classifying || !!pendingAi}
+      confirmDisabled={saving || classifying || !!pendingAi || invalidItemId}
     />
   );
 
@@ -314,7 +342,7 @@ export default function DefectEditModal({
       ariaLabel="불량 기록 수정"
       footer={<div className="md:hidden">{footerButtons}</div>}
     >
-      <div className="flex flex-col md:flex-row md:overflow-hidden">
+      <div className="flex flex-col md:max-h-[calc(92vh-7rem)] md:flex-row md:overflow-hidden">
         <div className="border-b border-border p-4 md:flex-1 md:border-b-0 md:border-r md:p-5 md:overflow-y-auto">
           <div
             ref={imageContainerRef}
@@ -334,7 +362,7 @@ export default function DefectEditModal({
                   imageWidth={report.image_width}
                   imageHeight={report.image_height}
                   containerRef={imageContainerRef}
-                  onChange={setMarkers}
+                  onChange={updateMarkers}
                 />
               </ImageZoom>
             ) : (
@@ -351,7 +379,8 @@ export default function DefectEditModal({
               </p>
               <button
                 type="button"
-                onClick={handleResetMarkings}
+                disabled={classifying || saving}
+                onClick={() => updateMarkers(cloneMarkingData(originalMarkers.current))}
                 className="shrink-0 rounded-xl border border-border px-3 py-1.5 text-xs text-muted transition-colors hover:bg-surface2 hover:text-text"
               >
                 위치 초기화
@@ -375,13 +404,68 @@ export default function DefectEditModal({
           </div>
         </div>
 
-        <div className="flex w-full flex-col p-4 md:w-80 md:shrink-0 md:p-5">
+        <div className="flex w-full flex-col p-4 md:w-80 md:shrink-0 md:overflow-y-auto md:p-5">
           <div className="flex-1 space-y-4">
+            <div>
+              <label htmlFor="defect-item-id" className="mb-1.5 block text-xs text-muted">품번</label>
+              <input
+                id="defect-item-id"
+                type="text"
+                value={itemId}
+                onChange={(e) => {
+                  if (e.target.value.trim() !== trimmedItemId) clearAiResult();
+                  setItemId(e.target.value);
+                }}
+                disabled={classifying || saving}
+                aria-invalid={invalidItemId}
+                aria-describedby={invalidItemId || saveItemFirst ? 'defect-item-hint' : undefined}
+                placeholder="품번 입력 (선택)"
+                autoComplete="off"
+                className={inputClass}
+              />
+              {invalidItemId ? (
+                <p id="defect-item-hint" className="mt-1.5 text-xs text-danger">
+                  품번은 제어 문자 없이 80자 이내로 입력해 주세요.
+                </p>
+              ) : saveItemFirst ? (
+                <p id="defect-item-hint" className="mt-1.5 text-xs text-warn">
+                  기존 품번을 변경했습니다. 저장 후 기록을 다시 열어 AI 판정을 실행해 주세요.
+                </p>
+              ) : null}
+            </div>
+
+            <div>
+              <label htmlFor={productDatalistId} className="mb-1.5 block text-xs text-muted">
+                제품명
+              </label>
+              <input
+                id={productDatalistId}
+                type="text"
+                value={productName}
+                onChange={(e) => {
+                  if (e.target.value.trim() !== productName.trim()) clearAiResult();
+                  setProductName(e.target.value);
+                }}
+                disabled={classifying || saving}
+                list={`${productDatalistId}-list`}
+                placeholder="제품명 입력 (선택)"
+                autoComplete="off"
+                className={inputClass}
+              />
+              <datalist id={`${productDatalistId}-list`}>
+                {productNameOptions.map((name) => (
+                  <option key={name} value={name} />
+                ))}
+              </datalist>
+            </div>
+
             <div className="space-y-2">
+              <DefectAiNotice id="defect-ai-notice" />
               <button
                 type="button"
                 onClick={handleAiClassify}
-                disabled={classifying || saving || !report.image_url}
+                aria-describedby="defect-ai-notice"
+                disabled={classifying || saving || !report.image_url || invalidItemId || saveItemFirst}
                 className="min-h-[44px] w-full rounded-xl border border-accent/30 bg-accentSoft px-4 py-2 text-sm font-medium text-accent transition-opacity hover:opacity-90 disabled:opacity-50 md:min-h-0"
               >
                 {classifying ? 'AI 분석 중...' : 'AI 자동판정'}
@@ -421,26 +505,7 @@ export default function DefectEditModal({
               />
             ) : null}
 
-            <div>
-              <label htmlFor={productDatalistId} className="mb-1.5 block text-xs text-muted">
-                제품명
-              </label>
-              <input
-                id={productDatalistId}
-                type="text"
-                value={productName}
-                onChange={(e) => setProductName(e.target.value)}
-                list={`${productDatalistId}-list`}
-                placeholder="제품명 입력 (선택)"
-                autoComplete="off"
-                className={inputClass}
-              />
-              <datalist id={`${productDatalistId}-list`}>
-                {productNameOptions.map((name) => (
-                  <option key={name} value={name} />
-                ))}
-              </datalist>
-            </div>
+            <DefectAiReferences result={aiSuggestion} />
 
             <div>
               <label className="mb-1.5 block text-xs text-muted">불량 유형</label>

@@ -5,7 +5,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   CalendarCheck, Camera, ChartColumn, ChartNoAxesCombined, ChevronDown, ClipboardCheck,
-  ClipboardList, Clock, Database, FileCheck, FileScan, Files, History, LayoutDashboard,
+  ClipboardList, Clock, Database, FileCheck, FileScan, Files, History, Images, LayoutDashboard,
   Library, ListChecks, ListTodo, LogOut, Megaphone, MessageCircle, MessagesSquare,
   ScanLine, Search, Trash2, TriangleAlert, UserRound, Users, Wrench, X,
 } from 'lucide-react';
@@ -33,6 +33,7 @@ const DAILY_NAV = [
 const WEEKLY_NAV = [
   { href: '/attendance/edits', label: '근태 수정 이력', code: '16', icon: History },
   { href: '/ai-accuracy', label: 'AI 오진율', code: '15', icon: ScanLine },
+  { href: '/limit-samples', label: '한도견본 관리', code: '23', icon: Images },
   { href: '/document-scans', label: '스캔 문서 검수', code: '06', icon: FileScan },
   { href: '/reports/daily', label: '작업일보', code: '18', icon: ClipboardList },
   { href: '/reports/kpi', label: '과제 성과지표', code: '20', icon: ChartNoAxesCombined },
