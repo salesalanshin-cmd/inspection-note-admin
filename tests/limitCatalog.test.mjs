@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { feedbackCsv,listCatalog,recordFollowup,reviewLimit,trainingDraft,catalogImage,exportFeedback } from '../lib/limitCatalog.js';
-import { catalogPhotoPath } from '../lib/limitPhoto.js';
+import { catalogPhotoPath,readCatalogPhoto } from '../lib/limitPhoto.js';
 
 const tenant='d932fb0d-a7f6-425a-aa0d-f0800eb69d7e';
 const id='bbca171d-4e86-436d-9492-970fb679ec81';
@@ -97,6 +97,17 @@ test('Allow only corresponding good picture paths, restrict event to the old sna
   assert.ok(db.calls.every(c=>c.filters.company_id===tenant));
 });
 
+test('Large camera files are accepted only for display and still capped',async()=>{
+  process.env.NEXT_PUBLIC_SUPABASE_URL='https://example.supabase.co';
+  const src={source_type:'defect',image_url:'https://example.supabase.co/storage/v1/object/public/defect-images/A008/test.jpg'};
+  const blob={size:18*1024*1024,arrayBuffer:async()=>new Uint8Array([1,2,3]).buffer};
+  const db={storage:{from:()=>({download:async()=>({data:blob})})}};
+  await assert.rejects(readCatalogPhoto(db,src),{status:404});
+  assert.deepEqual(await readCatalogPhoto(db,src,{forDisplay:true}),Buffer.from([1,2,3]));
+  blob.size=20*1024*1024+1;
+  await assert.rejects(readCatalogPhoto(db,src,{forDisplay:true}),{status:404});
+});
+
 test('Training notice is only a draft and stale versions cannot be published',async()=>{
   const event={source_type:'good',source_id:id,version:2,item_id:'A1',reason:'가공면 확인',kind:'ok',
     worker_name:'worker-secret',manager:'manager-secret',media_key:'v1'};
@@ -118,4 +129,69 @@ test('CSV protects spreadsheet formulas and exports all matching pages with no u
   const resp=await exportFeedback(db,tenant,new URLSearchParams('pending=mes'));
   assert.equal((await resp.text()).trim().split('\r\n').length,502);
   assert.ok(db.calls.every(r=>r.name==='defect_limit_mes_feedback'&&!r.payload&&r.filters.mes_at===null));
+});
+
+test('Authenticated catalog routes return actual JPEG previews, full photos and CSV, preserving JSON for lists',async t=>{
+  const origin='https://example.supabase.co';
+  const env={NEXT_PUBLIC_SUPABASE_URL:origin,NEXT_PUBLIC_SUPABASE_ANON_KEY:'test-anon',
+    SUPABASE_SERVICE_ROLE_KEY:'test-service',NEXT_PUBLIC_COMPANY_CODE:'test',
+    SESSION_SECRET:'test-session',ADMIN_PASSWORD:'test-only'};
+  for(const [key,value] of Object.entries(env)){
+    const old=process.env[key];
+    t.after(()=>{if(old===undefined)delete process.env[key];else process.env[key]=old;});
+    process.env[key]=value;
+  }
+  const {default:sharp}=await import('sharp');
+  const bytes=await sharp({create:{width:960,height:720,channels:3,background:'#345678'}}).jpeg().toBuffer();
+  const paths={good:'good/good_1234.jpg',defect:'A008/defect_5678.jpg'};
+  // Reproduce a nonstandard end-of-spectral-selection byte in an otherwise readable sequential JPEG.
+  const cameraBytes=Buffer.from(bytes);
+  const sos=cameraBytes.indexOf(Buffer.from([0xff,0xda]));
+  assert.ok(sos>0);
+  cameraBytes[sos+cameraBytes.readUInt16BE(sos+2)]=0;
+  t.mock.method(globalThis,'fetch',async input=>{
+    const {pathname,searchParams}=new URL(input.url||input);
+    if(pathname==='/rest/v1/company')return Response.json([{id:tenant}]);
+    if(pathname.startsWith('/rest/v1/')){
+      assert.equal(searchParams.get('company_id'),'eq.'+tenant);
+      if(pathname==='/rest/v1/defect_limit_sources'){
+        const source=searchParams.get('source_type').slice(3);
+        const path=paths[source];
+        return Response.json([{company_id:tenant,id,source_type:source,file_name:path.split('/').pop(),
+          image_url:origin+'/storage/v1/object/public/defect-images/'+path}]);
+      }
+      if(pathname==='/rest/v1/defect_limit_catalog')return Response.json([{id}],{headers:{'Content-Range':'0-0/1'}});
+      if(pathname==='/rest/v1/defect_limit_mes_feedback')return Response.json([{id,kind:'ng',reason:'test-feedback'}]);
+    }
+    if(Object.values(paths).some(path=>pathname.endsWith('/defect-images/'+path))){
+      return new Response(pathname.endsWith(paths.defect)?cameraBytes:bytes,{headers:{'Content-Type':'image/jpeg'}});
+    }
+    throw new Error('Unexpected request: '+pathname);
+  });
+  const {NextRequest}=await import('next/server');
+  const {POST:login}=await import('../app/api/login/route.js');
+  const {GET:image}=await import('../app/api/limit-samples/catalog/image/route.js');
+  const {GET:download}=await import('../app/api/limit-samples/catalog/export/route.js');
+  const {GET:list}=await import('../app/api/limit-samples/catalog/route.js');
+  const signedIn=await login(new Request(origin+'/api/login',{method:'POST',body:JSON.stringify({password:env.ADMIN_PASSWORD})}));
+  const cookie=signedIn.headers.get('set-cookie').split(';')[0];
+  const endpoint=origin+'/api/limit-samples/catalog';
+  const request=suffix=>new NextRequest(endpoint+suffix,{headers:{cookie}});
+  assert.equal((await image(new NextRequest(endpoint+'/image'))).status,401);
+  assert.equal((await (await list(request(''))).json()).total,1);
+  for(const source of Object.keys(paths)){
+    for(const thumb of [true,false]){
+      const res=await image(request('/image?source='+source+'&id='+id+(thumb?'&size=thumb':'')));
+      assert.equal(res.status,200);
+      assert.equal(res.headers.get('content-type'),'image/jpeg');
+      assert.equal(res.headers.get('cache-control'),'private, no-store');
+      const info=await sharp(Buffer.from(await res.arrayBuffer())).metadata();
+      assert.equal(info.format,'jpeg');
+      assert.equal(info.width,thumb?420:960);
+    }
+  }
+  const csv=await download(request('/export'));
+  assert.match(csv.headers.get('content-type'),/^text\/csv/);
+  assert.match(csv.headers.get('content-disposition'),/^attachment;/);
+  assert.match(await csv.text(),/test-feedback/);
 });
