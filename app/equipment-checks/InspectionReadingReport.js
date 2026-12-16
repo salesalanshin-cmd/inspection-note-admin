@@ -5,7 +5,7 @@ import { RefreshCw, Search } from 'lucide-react';
 import InspectionReadingDetail from '../../components/InspectionReadingDetail';
 import { INSPECTION_KINDS, kindLabel } from '../../lib/inspection/adminAccess';
 import { fetchInspectionItems, fetchReadingReport } from '../../lib/inspection/clientApi';
-import { buildReadingReport } from '../../lib/inspection/readingReport';
+import { buildReadingReport, reportItemKey } from '../../lib/inspection/readingReport';
 import { addKstDays, formatKstISODate } from '../../lib/kst';
 import ReadingTable from './ReadingTable';
 import ReadingTrend from './ReadingTrend';
@@ -41,8 +41,10 @@ export default function InspectionReadingReport({ defaultDate }) {
   useEffect(() => {
     const abort = new AbortController();
     setResult(null);
-    fetchReadingReport(query, abort.signal).then(photos => {
-      if (!abort.signal.aborted) setResult(buildReadingReport(photos));
+    const [sourceId, definition] = query.item.split(':');
+    fetchReadingReport({ ...query, item: sourceId }, abort.signal).then(photos => {
+      const rows = definition ? photos.filter(p => reportItemKey(p.item) === query.item) : photos;
+      if (!abort.signal.aborted) setResult(buildReadingReport(rows));
     }).catch(e => { if (!abort.signal.aborted) setResult({ error: e.message }); });
     return () => abort.abort();
   }, [query]);
@@ -51,7 +53,10 @@ export default function InspectionReadingReport({ defaultDate }) {
     const list = new Map(items.filter(item => item.kind === filters.kind).map(item => [item.id, item]));
     // Retain a historical round's item even after a master change.
     if (filters.kind === query.kind) {
-      for (const item of result?.columns || []) if (!list.has(item.id)) list.set(item.id, item);
+      for (const item of result?.columns || []) {
+        if (item.mes_item_code && filters.item !== item.sourceId) list.delete(item.sourceId);
+        if (!list.has(item.id)) list.set(item.id, item);
+      }
     }
     return [...list.values()];
   }, [filters.kind, items, query.kind, result]);
@@ -107,9 +112,17 @@ export default function InspectionReadingReport({ defaultDate }) {
       : <>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="font-bold">{kindLabel(query.kind)} · {result.rows.length}회차 · LOT {result.lotCount}개</h2>
-          <p className="text-sm text-muted">수치 {result.measured}건 · 작업자 확인 {result.corrected}건 · 취소된 회차와 교체 전 사진 제외</p>
+          <p className="text-sm text-muted">수치 {result.measured}건 · 판정 {result.judgments}건 · 작업자 확인 {result.corrected}건 · 취소된 회차와 교체 전 사진 제외</p>
         </div>
-        <ReadingTrend report={result} onOpen={setPhotoId} />
+        {result.missing.length > 0 && <details className="rounded-xl border border-border bg-surface p-3">
+          <summary className="cursor-pointer font-semibold text-danger">판정유형 미지정 · {result.missing.length}개 항목</summary>
+          <p className="mt-2 text-sm text-muted">MES 검사기준등록에서 판정유형을 확인하세요. 지정 전에는 수치로 입력합니다.</p>
+          <ul className="mt-1 max-h-48 overflow-auto">{result.missing.map(({ item, equipment, photoId }) =>
+            <li key={photoId}><button type="button" className="py-1 text-sm text-accent underline" onClick={() => setPhotoId(photoId)}>
+              {equipment} · {item.item_no}. {item.title}
+            </button></li>)}</ul>
+        </details>}
+        {(query.kind === 'production_condition' || result.choices.length > 0) && <ReadingTrend report={result} onOpen={setPhotoId} />}
         <ReadingTable report={result} onOpen={setPhotoId} onRefresh={refresh} busy={busy} onBusy={setBusy} />
       </>}
     {photoId && <InspectionReadingDetail photoId={photoId} onClose={() => setPhotoId(null)} />}

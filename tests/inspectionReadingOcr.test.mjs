@@ -174,6 +174,7 @@ function fixture(claim = claimed, tenant = companyId) {
     calls.push(call);
     if (name === 'company_id_from_key') return { data: tenant };
     if (name === 'claim_inspection_reading') return { data: claim, setHeader(key, val) { call[key] = val; } };
+    if (name === 'finish_typed_inspection_reading') return { data: { ...claim.reading, status: args.p_status, judge: args.p_judge, choice_code: args.p_choice_code, version: 2 } };
     if (name === 'finish_inspection_reading') return { data: { ...row, status: args.p_status, value: args.p_value, unit: args.p_unit, version: 2 } };
     throw Error(name);
   } };
@@ -366,4 +367,41 @@ test('Send only verified reference JPEGs for this station, then read the new val
     assert.deepEqual(await readInspectionDisplay(db,{...valve,examples:[old],...patch}),unreadable);
     assert.equal(messages.at(-1).length,2);
   }
+});
+
+test('MES daily checks use the server type. A visible result is a suggestion, never a numeric measurement.', async t => {
+  const saved = process.env, original = global.fetch;
+  t.after(() => { global.fetch = original; process.env = saved; });
+  process.env = { ...saved, ANTHROPIC_API_KEY: 'fixture', NEXT_PUBLIC_SUPABASE_URL: storage };
+  const input = { code: 'X', confidence: 'high', visible: true, evidence: '기준선 아래' };
+  const claim = { ...claimed, kind: 'equipment_check', title: '점검 사진 2', reading: {
+    ...row, reading_type: 'ox', mes_title: '습동유 상태', mes_detail: '기준선 확인',
+  } };
+  const { context, calls } = fixture(claim);
+  context.db.storage = { from: () => ({ download: async () => ({ data: new Blob([Uint8Array.of(255,216,255,217)]) }) }) };
+  context.read = readInspectionDisplay;
+  context.body.reading_type = 'numeric';
+  global.fetch = async (_url, init) => {
+    const req = JSON.parse(init.body);
+    assert.equal(req.tool_choice.name, 'suggest_visible_result');
+    assert.equal(req.messages[0].content.length, 2);
+    assert.match(req.messages[0].content[1].text, /습동유 상태/);
+    return Response.json({ content: [{ type:'tool_use', name:req.tool_choice.name, input }] });
+  };
+  const response = await processReadingRequest(context);
+  assert.equal(response.body.reading.judge, 'X');
+  assert.equal(calls[2].name, 'finish_typed_inspection_reading');
+  assert.deepEqual(calls[2].args, { p_company_id: companyId, p_photo_id: photoId,
+    p_expected_version: 1, p_status: 'read', p_value: null, p_unit: null, p_judge: 'X', p_choice_code: null });
+  for (const patch of [{code:'0'}, {code:1}, {confidence:'low'}, {visible:false}, {evidence:' '}]) {
+    const previous = { ...input };
+    Object.assign(input, patch);
+    assert.deepEqual(await readInspectionDisplay(context.db, claim), unreadable);
+    Object.assign(input, previous);
+  }
+  claim.reading.reading_type = 'choice';
+  claim.reading.choices = [{ code: 'DRY', label: '건조' }];
+  assert.deepEqual(await readInspectionDisplay(context.db, claim), unreadable);
+  input.code = 'DRY';
+  assert.equal((await readInspectionDisplay(context.db, claim)).choice_code, 'DRY');
 });

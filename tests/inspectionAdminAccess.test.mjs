@@ -5,7 +5,7 @@ import { createServiceRoleClient } from '../lib/supabaseAdmin.js';
 import { fetchReadingDetail, fetchReadingReport, requestPhotoReading } from '../lib/inspection/clientApi.js';
 import { queryReadingDetail, queryReadingReport } from '../lib/inspection/readingQueries.js';
 import {
-  buildReadingReport, formatMeasurement, numericReading, readingPoints, unprocessedPhotos,
+  buildReadingReport, formatMeasurement, formatResult, numericReading, readingPoints, unprocessedPhotos,
 } from '../lib/inspection/readingReport.js';
 import { inspectionTime, lotOverlapsRound, roundInterval } from '../lib/inspection/rounds.js';
 import {
@@ -202,6 +202,37 @@ describe('점검 수치 조회와 이력', () => {
     assert.equal(page.rows[0].reading.value, '+002.50');
     assert.equal(page.rows[1].reading, null);
     assert.equal(page.after, null);
+  });
+
+  it('공통 슬롯을 설비 기준별로 구분하고 O/X와 선택은 수치 차트에서 제외한다', async () => {
+    const daily = (id, equipment, reading) => ({ ...photo, id, reading,
+      header: { ...header, id, process: item.process, kind: 'equipment_check', equipment_code: equipment } });
+    const ox = { reading_type: 'ox', status: 'manual', judge: 'X', remark: '점검 필요', ocr_judge: 'O',
+      mes_title: '누유', mes_item_code: 'a' };
+    const { db, calls } = fakeDatabase([
+      daily('1', 'DC1', ox),
+      daily('2', 'CO1', { status: 'manual', reading_type: 'numeric', value: '0', mes_title: '토출압력', mes_item_code: 'b' }),
+      daily('3', 'CO2', null),
+      daily('4', 'FN1', { status: 'manual', reading_type: 'choice', choice_code: 'dry', mes_title: '상태', mes_item_code: 'c' }),
+      daily('5', 'NO_TYPE', null),
+    ], [{ item_id: item.id, process: item.process, equipment_code: 'CO2', reading_type: 'numeric', mes_title: '토출압력', mes_item_code: 'b', type_missing: false }]);
+    const { rows } = await queryReadingReport(db, COMPANY, request({ kind: 'equipment_check' }));
+    assert.equal(calls[1].query.get('company_id'), 'eq.' + COMPANY);
+    assert.equal(rows[0].item.title, '누유');
+    assert.equal(rows[2].item.title, '토출압력');
+    assert.equal(rows[2].reading, null);
+    assert.equal(formatResult(ox), 'X 부적합 · 점검 필요');
+    assert.equal(formatResult({ choice_code: 'dry' }, [{ code: 'dry', label: '건조' }]), '건조');
+    assert.equal(numericReading({ ...ox, value: '1' }), null);
+    const report = buildReadingReport(rows);
+    assert.equal(report.columns.length, 4);
+    assert.equal(report.missing.length, 1);
+    assert.equal(report.missing[0].equipment, 'NO_TYPE');
+    assert.equal(report.judgments, 2);
+    assert.equal(report.measured, 1);
+    assert.equal(report.choices.length, 1);
+    assert.deepEqual(readingPoints(report.rows, report.choices[0]).map(p => p.value), [0, null]);
+    assert.deepEqual(unprocessedPhotos(report.rows, report.columns).map(p => p.id), ['3','5']);
   });
 
   it('품번 없는 설비점검도 500장 이후를 마지막 사진 ID로 조회한다', async () => {

@@ -5,7 +5,7 @@ import ConfirmDialog from '../../components/ConfirmDialog';
 import SignedImage from '../../components/SignedImage';
 import { mayReferencePhoto, ReadingValue } from '../../components/InspectionReadingDetail';
 import { requestPhotoReading } from '../../lib/inspection/clientApi';
-import { OCR_BATCH_SIZE, numericReading, unprocessedPhotos } from '../../lib/inspection/readingReport';
+import { OCR_BATCH_SIZE, hasReadingResult, unprocessedPhotos } from '../../lib/inspection/readingReport';
 import { inspectionTime, roundLabels } from '../../lib/inspection/rounds';
 
 const PAGE_SIZE = 20;
@@ -47,7 +47,7 @@ export default function ReadingTable({ report, onOpen, onRefresh, busy, onBusy }
       for (const photo of batch) {
         if (!mounted.current) return;
         const { reading } = await requestPhotoReading(photo.id);
-        if (numericReading(reading) !== null) measured++;
+        if (hasReadingResult(reading)) measured++;
         setDone(++completed);
       }
     } catch (e) {
@@ -56,7 +56,7 @@ export default function ReadingTable({ report, onOpen, onRefresh, busy, onBusy }
     } finally {
       if (mounted.current) {
         onBusy(false);
-        onRefresh('선택 ' + batch.length + '장 중 ' + completed + '장 응답 · 수치 확인 ' + measured + '장' + error);
+        onRefresh('선택 ' + batch.length + '장 중 ' + completed + '장 응답 · 판독 결과 ' + measured + '장' + error);
       }
     }
   }
@@ -64,7 +64,7 @@ export default function ReadingTable({ report, onOpen, onRefresh, busy, onBusy }
   return <section className="min-w-0 space-y-2">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div>
-        <h2 className="font-bold">근무일·LOT별 수치</h2>
+        <h2 className="font-bold">근무일·LOT별 수치 및 판정</h2>
         <p className="text-sm text-muted">행이나 사진을 누르면 확대 사진과 확인·수정 이력이 열립니다.</p>
       </div>
       {pending.length > 0 && <div className="flex flex-wrap items-center gap-2">
@@ -79,7 +79,7 @@ export default function ReadingTable({ report, onOpen, onRefresh, busy, onBusy }
       </div>}
     </div>
     <div ref={scroller} className="max-h-[65vh] overflow-auto rounded-2xl border border-border bg-surface" tabIndex={0}>
-      <table className="w-full border-separate border-spacing-0 whitespace-nowrap text-left text-sm" aria-label="근무일·품번·LOT별 항목 수치와 사진">
+      <table className="w-full border-separate border-spacing-0 whitespace-nowrap text-left text-sm" aria-label="근무일·품번·LOT별 항목 수치·판정과 사진">
         <thead><tr>
           <th scope="col" className={heading + ' left-0 !z-20'}>품번 / LOT</th>
           <th scope="col" className={heading}>근무일 / 설비</th>
@@ -114,7 +114,7 @@ export default function ReadingTable({ report, onOpen, onRefresh, busy, onBusy }
                       <span className="relative block h-11 w-11 shrink-0 overflow-hidden rounded-lg bg-surface2">
                         <SignedImage url={photo.photo_url} alt={item.title + ' 사진'} bucket="defect-images" size="thumbnail" sizes="44px"/>
                       </span>
-                      <span><ReadingValue reading={photo.reading}/><span className="block text-xs text-muted">{inspectionTime(photo.captured_at).slice(5)}</span></span>
+                      <span>{photo.item.type_missing && <span className="block text-xs text-danger">판정유형 미지정</span>}<ReadingValue reading={photo.reading}/><span className="block text-xs text-muted">{inspectionTime(photo.captured_at).slice(5)}</span></span>
                     </button>
                   </div>}
               </td>;

@@ -102,6 +102,7 @@ export default function InspectionRoundDetail({ id, editable = false, onChange, 
             </button> : <div className="flex aspect-square items-center justify-center bg-border/40 text-sm text-muted">사진 없음</div>}
             <figcaption className="space-y-1 p-2 text-sm">
               <p className="font-semibold">{item.item_no}. {item.title}</p>
+              {item.type_missing && <p className="text-xs font-semibold text-danger">판정유형 미지정</p>}
               {item.active_photo && <>
                 <button type="button" className="w-full rounded-lg bg-surface p-2 text-left hover:bg-accentSoft" onClick={() => setPhotoId(item.active_photo.id)}>
                   <ReadingValue reading={item.active_photo.reading} />
