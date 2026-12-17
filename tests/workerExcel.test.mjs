@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import * as XLSX from 'xlsx';
+import JSZip from 'jszip';
 import {
   makeWorkerExport, makeWorkerTemplate, parseWorkerWorkbook,
   WORKER_EXCEL_LABELS, WORKER_EXCEL_LIMIT, WORKER_EXCEL_MAX_BYTES,
@@ -23,6 +24,71 @@ function asFile(rows, name = '작업자') {
 }
 
 describe('작업자 관리 엑셀', () => {
+  it('입력칸 서식과 11개 목록을 실제 회사의 중복 없는 참조 범위에 연결한다', async () => {
+    const equipmentList = Array.from({ length: 51 }, (_, i) => ({ id: 'e' + i, name: `설비, A&B <${i}>` }));
+    const data = await makeWorkerTemplate({ ...options, equipmentList, organizationChoices: [' 1공장 ', '1공장', ''] });
+    const xml = await JSZip.loadAsync(data);
+    const sheet = await xml.file('xl/worksheets/sheet1.xml').async('string');
+    const styles = await xml.file('xl/styles.xml').async('string');
+    const book = XLSX.read(data, { type: 'array', cellStyles: true });
+    const input = book.Sheets['작업자'];
+    const guide = book.Sheets['입력 안내'];
+    assert.equal(guide.A66.v, '설비, A&B <50>');
+    assert.equal(guide.C16.v, '1공장');
+    assert.equal(guide.H16.v, 'O');
+    assert.equal(guide.H17.v, 'X');
+    const names = new Map(book.Workbook.Names.map(n => [n.Name, n.Ref]));
+    assert.equal(names.size, 8);
+    assert.equal(names.get('WorkerEquipment'), "'입력 안내'!$A$16:$A$66");
+    assert.equal(names.get('WorkerOrganizations'), "'입력 안내'!$C$16:$C$16");
+    assert.match(sheet, /<pane [^>]*state="frozen"/);
+    assert.match(styles, /FF173657/);
+    assert.equal(input.A1.s.fgColor.rgb, '173657');
+    assert.equal(input.B2.s.fgColor.rgb, 'FFF1D4');
+    const rules = [...sheet.matchAll(/<dataValidation ([^>]*)><formula1>(\w+)<\/formula1>/g)];
+    assert.equal(rules.length, 11);
+    const expected = {
+      C: 'Nationalities', D: 'Shifts', E: 'Organizations', F: 'Processes',
+      G: 'Languages', J: 'Roles', K: 'Equipment', L: 'Duties', M: 'Duties', N: 'Duties', O: 'Duties',
+    };
+    for (const [col, name] of Object.entries(expected)) {
+      const rule = rules.find(([, attrs]) => attrs.includes(`sqref="${col}2:${col}1003"`));
+      assert.equal(rule?.[2], 'Worker' + name);
+      assert.ok(names.has(rule[2]));
+      assert.match(rule[1], /showDropDown="0"/);
+      assert.ok(rule[1].includes(`showErrorMessage="${'CE'.includes(col) ? 0 : 1}"`));
+      assert.equal(input[col + '1003'].s.fgColor.rgb, 'EDF6FF');
+    }
+    for (const col of 'ABHI') assert.equal(input[col + '4'].s.fgColor.rgb, 'FFFFFF');
+    for (const col of 'CDEFGJK') {
+      const lookup = names.get('Worker' + expected[col]).split('!')[1].split(':')[0].replaceAll('$', '');
+      input[col + '1003'] = guide[lookup];
+    }
+    input.A1003 = { t: 's', v: '0007' };
+    input.H1003 = { t: 's', v: '01000123456' };
+    for (const col of 'LMNO') input[col + '1003'] = guide['LN'.includes(col) ? 'H16' : 'H17'];
+    const updated = XLSX.write(book, { bookType: 'xlsx', type: 'array' });
+    assert.deepEqual(await parseWorkerWorkbook(updated, { ...options, equipmentList }), [{
+      name: '0007', rowNumber: 1003, patch: {
+        nationality: '한국', default_shift: 'day', organization: '1공장', process: '주조', lang: 'ko',
+        phone_number: '01000123456', role: 'inspector', default_equipment_id: 'e0',
+        handles_frequent_check: true, handles_fives: false, handles_documents: true, handles_defects: false,
+      },
+    }]);
+  });
+
+  it('등록된 조직이나 구분 가능한 설비가 없으면 빈 드롭다운을 만들지 않는다', async () => {
+    const data = await makeWorkerTemplate({ equipmentList: [{ id: 'a', name: '같은 이름' }, { id: 'b', name: '같은 이름' }] });
+    const zip = await JSZip.loadAsync(data);
+    const sheet = await zip.file('xl/worksheets/sheet1.xml').async('string');
+    assert.doesNotMatch(sheet, /sqref="[EK]2:|WorkerOrganizations|WorkerEquipment/);
+    assert.match(sheet, /WorkerNationalities/);
+    const input = XLSX.read(data, { type: 'array', cellStyles: true }).Sheets['작업자'];
+    assert.equal(input.E4.s.fgColor.rgb, 'FFFFFF');
+    assert.equal(input.K4.s.fgColor.rgb, 'E5EDF4');
+    assert.deepEqual(await parseWorkerWorkbook(data), []);
+  });
+
   it('양식에 예시와 안내를 제공하고 예시는 등록 대상에서 제외한다', async () => {
     const bytes = await makeWorkerTemplate(options);
     assert.ok(bytes instanceof Uint8Array);

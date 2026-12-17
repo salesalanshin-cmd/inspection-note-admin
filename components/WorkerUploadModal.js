@@ -154,7 +154,7 @@ export default function WorkerUploadModal({ directory, options, onSave, onClose 
             </> : <>
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-accentSoft p-4">
                 <div><p className="font-semibold">1. 양식에 작업자 정보 입력</p>
-                  <p className="mt-1 text-xs text-muted">예시 2행은 자동 제외됩니다. ‘입력 안내’ 시트에서 설비와 입력값을 확인하세요.</p></div>
+                  <p className="mt-1 text-xs text-muted">노란색 예시 아래 4행부터 입력하세요. 하늘색 칸은 목록에서 선택하고 흰색 칸은 직접 입력합니다. 국적·조직은 새 값도 입력할 수 있습니다.</p></div>
                 <button type="button" onClick={template} disabled={!!busy} className={button + ' bg-surface text-accent'}>
                   <Download size={16} />양식 다운로드
                 </button>
