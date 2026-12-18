@@ -4,6 +4,7 @@ import { notifyAction } from '../../lib/actionFeedback';
 
 import { Fragment, useMemo, useState } from 'react';
 import { useReports } from '../../lib/useReports';
+import { filterDefectGallery } from '../../lib/defectFilters';
 import {
   buildFrequentInspectionCompliance,
   buildWorkerDisplayNameMap,
@@ -222,7 +223,7 @@ function buildInspectionPhotoRows(defects, goods) {
 }
 
 export default function FrequentCheckPage() {
-  const { loading, error, truncated, defects, goods, fives, workerDirectory } = useReports();
+  const { loading, error, truncated, defects, goods, fives, workerDirectory, onItemSaved } = useReports({ syncPhotoItems: true });
 
   // ——— 현황 ———
   const [date, setDate] = useState(() => startOfDay(new Date()));
@@ -235,6 +236,7 @@ export default function FrequentCheckPage() {
   // ——— 사진 갤러리 ———
   const [galleryDateRange, setGalleryDateRange] = useState(() => getRecentDaysRange(7));
   const [galleryWorker, setGalleryWorker] = useState('all');
+  const [productQuery, setProductQuery] = useState('');
   const [gallerySortKey, setGallerySortKey] = useState('created_at');
   const [gallerySortDir, setGallerySortDir] = useState('desc');
   const [selectedPhoto, setSelectedPhoto] = useState(null);
@@ -313,9 +315,7 @@ export default function FrequentCheckPage() {
   );
 
   const galleryFiltered = useMemo(() => {
-    const filtered = dateFilteredPhotos.filter(
-      (r) => galleryWorker === 'all' || r.worker_name === galleryWorker
-    );
+    const filtered = filterDefectGallery(dateFilteredPhotos, { worker: galleryWorker, productQuery });
     const byWorker = new Map();
     for (const r of photoRows) {
       if (!r.worker_name) continue;
@@ -335,6 +335,7 @@ export default function FrequentCheckPage() {
   }, [
     dateFilteredPhotos,
     galleryWorker,
+    productQuery,
     photoRows,
     workerDirectory,
     attendanceByWorker,
@@ -344,6 +345,7 @@ export default function FrequentCheckPage() {
 
   const canExportGallery =
     isDateRangeValid(galleryDateRange) && galleryFiltered.length > 0;
+  const currentPhoto = selectedPhoto && photoRows.find(row => row.listKey === selectedPhoto.listKey);
 
   const selectedGalleryRecords = useMemo(
     () => galleryFiltered.filter((r) => selectedIds.has(r.listKey)),
@@ -379,6 +381,7 @@ export default function FrequentCheckPage() {
       촬영일시: formatExportDateTime(r.created_at),
       작업자: displayMap.get(r.worker_name) || r.worker_name || '',
       구분: r.recordType === 'good' ? '양품' : '불량',
+      품번: r.item_id || '',
       불량유형: r.recordType === 'defect' ? defectLabel(r) : '',
       검사단계: r.stage || '',
       시프트: shiftLabel(r.shift),
@@ -665,6 +668,8 @@ export default function FrequentCheckPage() {
                     </option>
                   ))}
                 </select>
+                <input type="search" className={selectClass + ' min-w-0'} aria-label="제품명 또는 품번"
+                  placeholder="제품명 또는 품번" value={productQuery} onChange={e => setProductQuery(e.target.value)} />
                 <select
                   className={desktopSortClass}
                   value={`${gallerySortKey}:${gallerySortDir}`}
@@ -760,6 +765,9 @@ export default function FrequentCheckPage() {
                         </div>
                         <div className="p-2.5 text-xs md:text-xs">
                           <div className="font-medium text-text">{displayName}</div>
+                          <div className="mt-1 truncate font-semibold text-accent" title={r.item_id || undefined}>
+                            품번 {r.item_id || '미등록'}
+                          </div>
                           <div className="mt-0.5 text-muted">
                             {r.created_at ? new Date(r.created_at).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' }) : ''}
                           </div>
@@ -781,6 +789,7 @@ export default function FrequentCheckPage() {
 
       {modalWorker ? (
         <WorkerHistoryModal
+          onItemSaved={onItemSaved}
           workerName={modalWorker}
           defects={defects}
           goods={goods}
@@ -790,10 +799,11 @@ export default function FrequentCheckPage() {
         />
       ) : null}
 
-      {selectedPhoto ? (
+      {currentPhoto ? (
         <InspectionHistoryDetailModal
           key={selectedPhoto.listKey}
-          record={selectedPhoto}
+          record={{ ...selectedPhoto, ...currentPhoto }}
+          onItemSaved={onItemSaved}
           workerDirectory={workerDirectory}
           onClose={() => setSelectedPhoto(null)}
         />

@@ -12,8 +12,9 @@ import DefectMarkerOverlay from './DefectMarkerOverlay';
 import ModalShell from './ModalShell';
 import ImageZoom from './ImageZoom';
 import InspectionBadges from './InspectionBadges';
+import PhotoItemEditor from './PhotoItemEditor';
 
-export default function InspectionHistoryDetailModal({ record, workerDirectory, onClose }) {
+export default function InspectionHistoryDetailModal({ record, workerDirectory, onClose, onItemSaved }) {
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState(null);
 
@@ -82,6 +83,7 @@ export default function InspectionHistoryDetailModal({ record, workerDirectory, 
     >
       <div className="space-y-4 p-4 md:p-5">
         <InspectionBadges record={record} />
+        <PhotoItemEditor record={record} onItemSaved={onItemSaved} />
 
         <div
           className="relative mx-auto w-full overflow-hidden bg-surface2 md:rounded-xl"

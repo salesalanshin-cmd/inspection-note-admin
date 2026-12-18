@@ -19,7 +19,7 @@ const correctedOk={...ok,id:'from-defect',image_url:url+'-marked',source_type:'d
 const correctedNg={...ng,id:'from-good',source_type:'good',version:2,priority:3,original_kind:'ok',
   image_url:base+'/storage/v1/object/public/defect-images/good/good_1234.jpg',note:'모서리 수축 확인'};
 const history=Array.from({length:5},(_,i)=>({id:'h'+i,final_code:'A002',image_url:url+i,defect_stage:'주조'}));
-function db({row=report,samples=[ng,ok],logs=history,alias='X',reviewedItem=null}={}) {
+function db({row=report,samples=[ng,ok],logs=history,alias='X'}={}) {
   return {
     from(table) {
       const state={},orders=[];
@@ -30,10 +30,6 @@ function db({row=report,samples=[ng,ok],logs=history,alias='X',reviewedItem=null
         async maybeSingle(){
           assert.equal(state.company_id,tenant);
           if(table==='defect_reports')return {data:row};
-          if(table==='defect_limit_catalog'){
-            assert.deepEqual(state,{company_id:tenant,source_type:'defect',id,active:true,version:'>0'});
-            return {data:reviewedItem?{item_id:reviewedItem}:null};
-          }
           assert.equal(table,'defect_product_aliases');
           assert.equal(state.product_name,'P');
           return {data:alias?{item_id:alias}:null};
@@ -132,10 +128,10 @@ test('defect-only visual instructions do not affect document or 5S classificatio
 });
 
 test('confirmed part on target overrides legacy mapping, conflicts are explicit, own decision is never sent',async()=>{
-  const c=db({reviewedItem:'X',alias:'Y',logs:[],samples:[
+  const c=db({row:{...report,item_id:'X',item_origin:'review'},alias:'Y',logs:[],samples:[
     {...correctedOk,id}, {...correctedNg,image_url:url}, {...correctedNg,id:'reupload'},
   ]});
-  await assert.rejects(buildDefectEvidence(c,tenant,{...options,itemId:'Y',loadReference:prepared}),/관리자가 확인한 품번/);
+  await assert.rejects(buildDefectEvidence(c,tenant,{...options,itemId:'Y',loadReference:prepared}),/저장된 품번/);
   const {references,content}=await buildDefectEvidence(c,tenant,{...options,loadReference:async(row,role)=>{
     assert.ok(role==='target'||row.id==='reupload');
     return {...await prepared(row,role),hash:'target-digest'};

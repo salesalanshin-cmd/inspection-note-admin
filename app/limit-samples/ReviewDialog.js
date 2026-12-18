@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import ImageZoom from '../../components/ImageZoom';
+import { announcePhotoItem, watchPhotoItems } from '../../lib/photoItems';
 import { DefectOptions, Photo, defectLabel } from './shared';
 import {
   Change, Pager, RecordDialog, Result, catalog, control, label, photoUrl,
@@ -133,8 +134,34 @@ export default function ReviewDialog({ row, data, onClose, onSaved }) {
     return () => clearTimeout(timer);
   }, [warning]);
   const [item, setItem] = useState(row.item_id || '');
-  const { error, setError, saving, save } = useCatalogSave(onSaved);
+  const [stale, setStale] = useState(false);
+  const { error, setError, saving, save } = useCatalogSave(message => {
+    if (item.trim() !== (row.item_id || '')) announcePhotoItem(row.source_type, row.id);
+    onSaved(message);
+  });
   const fixed = row.source_type === 'manual' || !!row.fixed_item_id;
+  useEffect(() => {
+    if (fixed) return;
+    let current;
+    const stop = watchPhotoItems(({ source, id }) => {
+      if (source === 'aliases' ? row.source_type !== 'defect' : source !== row.source_type || id !== row.id) return;
+      current?.abort();
+      current = new AbortController();
+      const params = new URLSearchParams({ source: row.source_type, source_id: row.id });
+      const { signal } = current;
+      fetch(catalog + '?' + params, { signal, cache: 'no-store' })
+        .then(response => response.ok ? response.json() : null)
+        .then(result => {
+          const latest = result?.rows?.[0];
+          if (signal.aborted || latest?.stamp === row.stamp) return;
+          if (latest) setItem(latest.item_id || '');
+          // Never transfer a user's pending judgment onto another version.
+          setStale(true);
+        })
+        .catch(() => { if (!signal.aborted) setStale(true); });
+    });
+    return () => { current?.abort(); stop(); };
+  }, [fixed, row]);
   const items = new Set([
     ...(data?.samples || []).map((s) => s.item_id),
     ...(data?.mappings || []).map((m) => m.item_id),
@@ -146,11 +173,12 @@ export default function ReviewDialog({ row, data, onClose, onSaved }) {
     const manager = form.get('manager').trim();
     const reason = form.get('reason').trim();
     const item_id = item.trim();
+    if (stale) return;
     if (!manager || !reason) return setError('판정한 관리자 이름과 판정 근거를 입력하세요.');
     if (!item_id && row.item_id) return setError('기존 품번을 확인하세요.');
     if (!row.stamp) return setError('견본 상태를 확인할 수 없습니다. 새로고침 후 다시 시도하세요.');
     save('POST', {
-      action: 'review', items: [recordRef(row)], kind, item_id,
+      action: 'review', items: [recordRef(row)], kind, item_id: item_id !== (row.item_id || '') ? item_id : null,
       defect_code: kind === 'ng' ? form.get('defect_code') || null : null, manager, reason,
     }, item_id ? '판정을 저장했습니다. 이후 같은 품번의 AI 판정에 우선 참고합니다.'
       : '판정을 저장했습니다. 품번을 지정하면 AI가 참고할 수 있습니다.');
@@ -158,7 +186,8 @@ export default function ReviewDialog({ row, data, onClose, onSaved }) {
 
   return (
     <RecordDialog large title="견본 판정 확인·변경" action="판정 저장"
-      onClose={onClose} onSubmit={submit} saving={saving} error={error}>
+      onClose={onClose} onSubmit={submit} saving={saving} disabled={stale}
+      error={stale ? '다른 화면에서 사진 정보를 변경했습니다. 목록에서 사진을 다시 열어 판정하세요.' : error}>
       <div className="grid items-start gap-5 md:grid-cols-[minmax(0,1.25fr)_minmax(17rem,1fr)]">
         <div className="min-w-0 space-y-2 md:sticky md:top-0">
           <div className="relative h-[38dvh] overflow-hidden rounded-xl bg-surface2 md:h-[53dvh]">
@@ -201,14 +230,15 @@ export default function ReviewDialog({ row, data, onClose, onSaved }) {
             <span>품번{fixed ? ' (원본 품번 고정)' : !row.item_id && ' (선택)'}</span>
             <input name="item_id" value={item} onChange={(e) => setItem(e.target.value)} list="catalog-items"
               className={control + (fixed ? ' bg-surface2 text-muted' : '')} maxLength={80}
-              disabled={fixed} required={!!row.item_id} placeholder="MES 품번을 입력하거나 선택하세요." />
+              disabled={fixed || stale} required={!!row.item_id} placeholder="MES 품번을 입력하거나 선택하세요." />
             <datalist id="catalog-items">{[...items].map((id) => <option key={id} value={id} />)}</datalist>
           </label>
           <ReviewerFields placeholder="판정 위치와 이유를 한 줄로 적어 주세요." />
           <p className={'rounded-xl p-3 text-sm ' + (item.trim() ? 'bg-accentSoft text-accent' : 'bg-warnSoft text-warn')}>
             {item.trim() ? '이후 같은 품번을 AI로 판정할 때 관리자가 확인한 견본을 우선 참고합니다.'
               : '품번을 지정하기 전까지 AI 비교에서 제외됩니다.'}
-            {' '}견본 판정과 변경 이력만 저장합니다. 검사 원본과 MES 실적은 그대로 유지됩니다.
+            {!fixed && ' 입력한 품번은 같은 사진의 자주검사와 불량기록에도 반영됩니다.'}
+            {' '}견본 판정을 변경해도 원래 검사 결과와 MES 실적은 바뀌지 않습니다.
           </p>
         </div>
       </div>

@@ -63,11 +63,12 @@ const DEFECT_CODE_OPTIONS = Object.entries(DEFECT_CODE_LABELS).map(([value, labe
 }));
 
 export default function DefectsPage() {
-  const { loading, error, truncated, defects, refetch, workerDirectory } = useReports();
+  const { loading, error, truncated, defects, refetch, workerDirectory, onItemSaved } = useReports({ syncPhotoItems: true });
   const [worker, setWorker] = useState('all');
   const [type, setType] = useState('all');
   const [productQuery, setProductQuery] = useState('');
-  const [selected, setSelected] = useState(null);
+  const [selectedId, setSelectedId] = useState(null);
+  const selected = selectedId && defects.find(row => row.id === selectedId);
   const [dateRange, setDateRange] = useState(() => getRecentDaysRange(7));
   const [batchProgress, setBatchProgress] = useState(null);
   const [batchResults, setBatchResults] = useState(null);
@@ -278,7 +279,7 @@ export default function DefectsPage() {
   }
 
   function openRecord(record) {
-    setSelected(record);
+    setSelectedId(record.id);
     notifyAction('불량 기록을 조회했습니다.');
   }
 
@@ -314,6 +315,7 @@ export default function DefectsPage() {
     const rows = filtered.map((d) => ({
       작업자: (d.worker_name && (displayMap.get(d.worker_name) || d.worker_name)) || '',
       제품명: d.product_name || '',
+      품번: d.item_id || '',
       유형: d.defect_code || '',
       세부유형: d.defect_type || '',
       촬영시각: formatExportDateTime(d.created_at),
@@ -530,10 +532,12 @@ export default function DefectsPage() {
 
       {selected && (
         <DefectEditModal
+          key={selected.id}
           report={selected}
           workerDirectory={workerDirectory}
           productNameOptions={productNameOptions}
-          onClose={() => setSelected(null)}
+          onClose={() => setSelectedId(null)}
+          onItemSaved={row => onItemSaved('defect', row)}
           onSaved={() => refetch()}
         />
       )}

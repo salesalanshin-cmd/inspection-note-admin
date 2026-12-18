@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { feedbackCsv,listCatalog,recordFollowup,reviewLimit,trainingDraft,catalogImage,exportFeedback } from '../lib/limitCatalog.js';
 import { captureHint,resolveFrame } from '../lib/limitFrames.js';
 import { catalogPhotoPath,readCatalogPhoto } from '../lib/limitPhoto.js';
+import { editDefectPhoto, setInspectionPhotoItem } from '../lib/photoItemAdmin.js';
 
 const tenant='d932fb0d-a7f6-425a-aa0d-f0800eb69d7e';
 const id='bbca171d-4e86-436d-9492-970fb679ec81';
@@ -15,6 +16,8 @@ function fixture(answer) {
     return {
       select(fields,mode){r.fields=fields;r.mode=mode;return this;},
       eq(key,value){r.filters[key]=value;return this;},
+      or(expr){r.or=expr;return this;},
+      update(payload){r.payload=payload;return this;},
       in(key,value){r.filters[key]=value;return this;},
       is(key,value){r.filters[key]=value;return this;},
       order(key){r.sort.push(key);return this;},
@@ -28,6 +31,58 @@ function fixture(answer) {
     };
   }};
 }
+
+test('Photo item-only writes target one original in the authenticated tenant and never submit a verdict', async () => {
+  const body = { id, company_id: id, previous_item_id: null, image_url: 'photo-url', item_id: ' A-41 ', source: 'good', defect_code: 'A001' };
+  const db = fixture(() => ({ data: 'A-41' }));
+  for (const patch of [{source:'manual'}, {id:'bad'}, {image_url:''}, {item_id:'x\nX'}, {item_id:' '},
+    {previous_item_id:undefined}, {item_id:'X'.repeat(81)}]) {
+    await assert.rejects(setInspectionPhotoItem(db, tenant, { ...body, ...patch }), { status: 400 });
+  }
+  assert.equal(db.calls.length, 0);
+  for (const source of ['good', 'defect']) {
+    assert.deepEqual(await setInspectionPhotoItem(db, tenant, { ...body, source }), { ok: true, item_id: 'A-41' });
+    assert.deepEqual(db.calls.at(-1), { name:'set_inspection_photo_item', params:{
+      p_company_id:tenant, p_id:id, p_source:source, p_previous_item_id:null, p_image_url:'photo-url', p_item_id:'A-41',
+    }});
+  }
+  for (const [code, status] of [['23514',409], ['P0001',409], ['P0002',404], ['UNKNOWN',503]]) {
+    const failed = fixture(() => ({error:{code}}));
+    await assert.rejects(setInspectionPhotoItem(failed, tenant, body), {status});
+    assert.equal(failed.calls.length, 1);
+  }
+});
+
+test('Combined defect update is guarded by previous item, identity, tenant and image, with server-controlled fields', async () => {
+  const body = {
+    id, photo_id:'other', company_id:id, image_url:'u1', previous_item_id:'U', item_id:' V ', item_origin:'review',
+    defect_code:'A001', defect_type:'wrong', product_name:'name', marking_data:[{x:1}], marking_count:9, is_deleted:true,
+  };
+  const db = fixture(() => ({ data:{ id, item_id:'V' } }));
+  const answer = await editDefectPhoto(db,tenant,body);
+  assert.equal(answer.row.item_id, 'V');
+  const call=db.calls[0];
+  assert.equal(call.name, 'defect_reports');
+  assert.deepEqual(call.filters,{ company_id:tenant, id, item_id:'U', image_url:'u1' });
+  assert.equal(call.or, 'is_deleted.is.null,is_deleted.eq.false');
+  assert.deepEqual(call.payload, { defect_code:'A001', defect_type:'게이트 결육', product_name:'name', marking_data:[{x:1}], marking_count:1, item_id:'V' });
+  const stale = fixture(() => ({ data:null }));
+  await assert.rejects(editDefectPhoto(stale,tenant,{ ...body, previous_item_id:null }),{status:409});
+  assert.equal(stale.calls.length, 1);
+  assert.equal(stale.calls[0].filters.item_id,null);
+  for(const patch of [{image_url:undefined},{defect_code:'unknown'},{marking_data:'wrong'},{item_id:123},{previous_item_id:undefined}]) {
+    await assert.rejects(editDefectPhoto(db,tenant,{ ...body, ...patch }),{status:400});
+  }
+  assert.equal(db.calls.length, 1);
+});
+
+test('Removing a part-only override restores the effective ID without changing a retired code', async () => {
+  const db = fixture(() => ({ data:{ id, item_id:'AUTO', item_origin:'alias', defect_code:'retired' } }));
+  const { row } = await editDefectPhoto(db, tenant, { id, image_url:'u', previous_item_id:'X', item_id:null });
+  assert.deepEqual(db.calls[0].payload, { item_id:null });
+  assert.equal(row.item_id,'AUTO');
+  assert.equal(row.defect_code,'retired');
+});
 
 test('Catalog filters by company and source without leaking raw object URLs',async()=>{
   const db=fixture(()=>({data:[],count:314}));

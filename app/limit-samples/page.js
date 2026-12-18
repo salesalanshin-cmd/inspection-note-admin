@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { History, ImagePlus, Images, Link2, RefreshCw, RotateCcw, ScanLine, Search, ZoomIn } from 'lucide-react';
 import PageHeader from '../../components/PageHeader';
 import { notifyAction } from '../../lib/actionFeedback';
+import { announcePhotoItem, watchPhotoItems } from '../../lib/photoItems';
 import SampleDialog from './SampleDialog';
 import CatalogPanel from './CatalogPanel';
 import ReviewDialog from './ReviewDialog';
@@ -134,6 +135,8 @@ export default function LimitSamplesPage() {
   const [dialog, setDialog] = useState(null);
   const [review, setReview] = useState(null);
 
+  useEffect(() => watchPhotoItems(() => setRefresh(n => n + 1)), []);
+
   useEffect(() => {
     const controller = new AbortController();
     async function load() {
@@ -168,6 +171,7 @@ export default function LimitSamplesPage() {
   }
 
   function saved(message, itemId) {
+    if (dialog?.mode === 'mapping' || dialog?.mode === 'unlink') announcePhotoItem('aliases');
     setDialog(null);
     setReview(null);
     notifyAction(message);

@@ -81,7 +81,7 @@ function OverallBadge({ row }) {
 }
 
 export default function InspectionHistoryPage() {
-  const { loading, error, truncated, defects, goods, fives, workerDirectory } = useReports();
+  const { loading, error, truncated, defects, goods, fives, workerDirectory, onItemSaved } = useReports({ syncPhotoItems: true });
   const [date, setDate] = useState(() => startOfDay(new Date()));
   const [modalWorker, setModalWorker] = useState(null);
   const attendanceRange = useMemo(() => {
@@ -280,6 +280,7 @@ export default function InspectionHistoryPage() {
 
       {modalWorker ? (
         <WorkerHistoryModal
+          onItemSaved={onItemSaved}
           workerName={modalWorker}
           defects={defects}
           goods={goods}

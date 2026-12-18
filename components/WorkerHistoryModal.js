@@ -15,6 +15,7 @@ import ModalShell from './ModalShell';
 import SignedImage from './SignedImage';
 import ImageZoom from './ImageZoom';
 import InspectionBadges from './InspectionBadges';
+import PhotoItemEditor from './PhotoItemEditor';
 
 function formatDateListLabel(dateStr) {
   const d = new Date(`${dateStr}T00:00:00`);
@@ -45,6 +46,7 @@ export default function WorkerHistoryModal({
   goods,
   workerDirectory,
   attendanceByWorker,
+  onItemSaved,
   onClose,
 }) {
   const [selectedDate, setSelectedDate] = useState(null);
@@ -80,9 +82,7 @@ export default function WorkerHistoryModal({
     );
   }, [dateGroups, selectedDate, workerDirectory, workerRecords, attendanceRows]);
 
-  const previewItem = previewRecord
-    ? enrichRecord(previewRecord, workerDirectory, workerRecords, attendanceRows)
-    : null;
+  const previewItem = previewRecord && dayRecords.find(row => row.listKey === previewRecord.listKey);
   const isDefectPreview = previewItem?.recordType === 'defect';
 
   function handleBack() {
@@ -198,6 +198,9 @@ export default function WorkerHistoryModal({
                       )}
                     </div>
                     <div className="p-2 text-[10px] text-muted md:text-xs">
+                      <div className="truncate font-semibold text-accent" title={r.item_id || undefined}>
+                        품번 {r.item_id || '미등록'}
+                      </div>
                       {r.created_at ? new Date(r.created_at).toLocaleTimeString('ko-KR', { timeZone: 'Asia/Seoul' }) : ''}
                     </div>
                   </button>
@@ -214,6 +217,7 @@ export default function WorkerHistoryModal({
           {previewItem ? (
             <div className="space-y-3">
               <InspectionBadges record={previewItem} />
+              <PhotoItemEditor record={previewItem} onItemSaved={onItemSaved} />
               <div
                 className="relative mx-auto w-full overflow-hidden bg-surface2 md:rounded-xl"
                 style={{

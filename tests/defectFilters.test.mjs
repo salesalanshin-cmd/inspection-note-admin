@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import { defectLabel } from '../lib/constants.js';
 import { filterByCreatedAtDateRange } from '../lib/dateRange.js';
 import { filterDefectGallery } from '../lib/defectFilters.js';
+import { patchPhotoItem, photoItemLocked } from '../lib/photoItems.js';
 
 const rows = [
   {
@@ -32,6 +33,21 @@ const rows = [
 ];
 
 describe('filterDefectGallery', () => {
+  it('자주검사와 불량기록에서 출처와 원본 사진이 일치하는 행만 품번을 바꾸고 검색한다', () => {
+    const photo = { id: 'same-id', image_url: 'original', worker_name: 'A', item_id: null };
+    const original = { goods: [photo], defects: [photo] };
+    const updated = { ...photo, item_id: 'PART-001', item_origin: 'admin', worker_name: 'B' };
+    const next = patchPhotoItem(original, 'good', updated);
+    assert.equal(next.defects, original.defects);
+    assert.equal(next.goods[0].worker_name, 'A');
+    assert.equal(original.goods[0].item_id, null);
+    assert.deepEqual(filterDefectGallery([...next.goods, ...next.defects], {worker:'A', productQuery:'part-00'}), next.goods);
+    assert.equal(patchPhotoItem(next, 'defect', {...updated, image_url:'replaced'}), next);
+    assert.equal(patchPhotoItem(next, 'manual', updated), next);
+    assert.equal(photoItemLocked(photo), false);
+    for (const item_origin of ['review', 'alias', 'admin']) assert.equal(photoItemLocked({...updated, item_origin}), false);
+    assert.equal(photoItemLocked({...updated, item_origin:null}), true);
+  });
   it('기간, 제품명 또는 품번, 불량 유형을 함께 적용한다', () => {
     const dated = filterByCreatedAtDateRange(rows, {
       start: '2026-08-10',

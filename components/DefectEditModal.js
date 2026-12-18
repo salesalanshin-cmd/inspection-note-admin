@@ -2,9 +2,8 @@
 
 import { notifyAction } from '../lib/actionFeedback';
 
-import { useRef, useState } from 'react';
-import { supabase } from '../lib/supabase';
-import { getCompanyId } from '../lib/company';
+import { useEffect, useRef, useState } from 'react';
+import { photoItemLocked, savePhotoItem } from '../lib/photoItems';
 import { DEFECT_CODE_LABELS, defectLabel } from '../lib/constants';
 import { getDefectCodeDefinition } from '../lib/defectCodeDefinitions';
 import { getDisplayName } from '../lib/analytics';
@@ -60,17 +59,22 @@ export default function DefectEditModal({
   productNameOptions = [],
   onClose,
   onSaved,
+  onItemSaved,
 }) {
   const [code, setCode] = useState(() => resolveInitialCode(report));
   const [productName, setProductName] = useState(() =>
     report.product_name ? String(report.product_name) : ''
   );
   const savedItemId = String(report.item_id ?? '').trim();
-  const [itemId, setItemId] = useState(savedItemId);
+  const itemLocked = photoItemLocked(report);
+  const currentItem = useRef(savedItemId);
+  const [itemEdit, setItemEdit] = useState(null);
+  const itemId = itemEdit?.value ?? savedItemId;
+  const staleItem = !!itemEdit && itemEdit.original !== savedItemId;
   const trimmedItemId = itemId.trim();
   const itemIdChanged = trimmedItemId !== savedItemId;
   const saveItemFirst = Boolean(savedItemId) && itemIdChanged;
-  const invalidItemId = trimmedItemId.length > 80 || /\p{Cc}/u.test(trimmedItemId);
+  const invalidItemId = staleItem || trimmedItemId.length > 80 || /\p{Cc}/u.test(trimmedItemId);
   const [markers, setMarkers] = useState(() => cloneMarkingData(report.marking_data));
   const originalMarkers = useRef(cloneMarkingData(report.marking_data));
   const [saving, setSaving] = useState(false);
@@ -110,6 +114,13 @@ export default function DefectEditModal({
     aiCompletedAtRef.current = null;
   }
 
+  useEffect(() => {
+    if (currentItem.current !== savedItemId) {
+      currentItem.current = savedItemId;
+      clearAiResult();
+    }
+  }, [savedItemId]);
+
   function updateMarkers(next) {
     if (classifying || saving) return;
     clearAiResult();
@@ -138,6 +149,10 @@ export default function DefectEditModal({
         productName: productNameRef.current,
         processHint,
       });
+      if (currentItem.current !== savedItemId) {
+        setError('다른 화면에서 품번을 변경했습니다. 최신 품번으로 다시 판정해 주세요.');
+        return;
+      }
       const normalized = normalizeDefectCode(result.code);
       const completedAt = new Date();
       const suggestion = {
@@ -229,40 +244,30 @@ export default function DefectEditModal({
       return;
     }
 
+    setSaving(true);
+    // Updating just the part must not rewrite the original verdict, marks, or
+    // notification queue (including older records with retired defect codes).
+    if (report.image_url && itemIdChanged && !nextAi &&
+        nextCode === resolveInitialCode(report) && nextProductName === (report.product_name?.trim() || null) &&
+        JSON.stringify(nextMarkers) === JSON.stringify(originalMarkers.current)) {
+      const row = await savePhotoItem(report, 'defect', trimmedItemId, trimmedItemId ? null : { item_id: null });
+      onItemSaved(row);
+      notifyAction(!trimmedItemId && row.item_id ? '품명에 연결된 품번을 적용했습니다.' : '사진의 품번을 저장했습니다.');
+      onClose();
+      return;
+    }
+
     const payload = {
       defect_code: nextCode,
-      defect_type: DEFECT_CODE_LABELS[nextCode],
       product_name: nextProductName,
       ...(itemIdChanged ? { item_id: trimmedItemId || null } : {}),
       marking_data: Array.isArray(nextMarkers) ? nextMarkers : [],
-      marking_count: Array.isArray(nextMarkers) ? nextMarkers.length : 0,
-      ai_suggested_code: nextAi?.code ?? report.ai_suggested_code ?? null,
-      ai_confidence: nextAi?.confidence ?? report.ai_confidence ?? null,
-      ai_reason: nextAi?.reason ?? report.ai_reason ?? null,
+      ai_suggested_code: nextAi?.code,
+      ai_confidence: nextAi?.confidence,
+      ai_reason: nextAi?.reason,
     };
-
-    setSaving(true);
-    const companyId = await getCompanyId();
-    const { data, error: updateError } = await supabase
-      .from('defect_reports')
-      .update(payload)
-      .eq('id', report.id)
-      .eq('company_id', companyId)
-      .select('id, defect_code, defect_type, product_name, item_id')
-      .maybeSingle();
-
-    if (updateError) {
-      notifyAction('기록을 저장하지 못했습니다.', 'error');
-      setSaving(false);
-      setError(updateError.message);
-      return;
-    }
-    if (!data) {
-      setSaving(false);
-      notifyAction('수정된 기록이 없습니다.', 'error');
-      setError('저장되지 않았습니다. 권한(RLS) 또는 레코드 상태를 확인해 주세요.');
-      return;
-    }
+    const data = await savePhotoItem(report, 'defect', trimmedItemId, payload);
+    onItemSaved({ ...report, ...data });
 
     try {
       await syncDefectNotificationQueue({
@@ -407,23 +412,31 @@ export default function DefectEditModal({
         <div className="flex w-full flex-col p-4 md:w-80 md:shrink-0 md:overflow-y-auto md:p-5">
           <div className="flex-1 space-y-4">
             <div>
-              <label htmlFor="defect-item-id" className="mb-1.5 block text-xs text-muted">품번</label>
+              <label htmlFor="defect-item-id" className="mb-1.5 block text-xs text-muted">품번{itemLocked && ' · MES 지정'}</label>
               <input
                 id="defect-item-id"
                 type="text"
                 value={itemId}
                 onChange={(e) => {
                   if (e.target.value.trim() !== trimmedItemId) clearAiResult();
-                  setItemId(e.target.value);
+                  setItemEdit(e.target.value === savedItemId ? null : { original: itemEdit?.original ?? savedItemId, value: e.target.value });
                 }}
-                disabled={classifying || saving}
+                maxLength={80}
+                disabled={itemLocked || classifying || saving}
                 aria-invalid={invalidItemId}
                 aria-describedby={invalidItemId || saveItemFirst ? 'defect-item-hint' : undefined}
                 placeholder="품번 입력 (선택)"
                 autoComplete="off"
                 className={inputClass}
               />
-              {invalidItemId ? (
+              {staleItem ? (
+                <p id="defect-item-hint" className="mt-1.5 text-xs text-danger">
+                  다른 화면에서 품번을 변경했습니다.{' '}
+                  <button type="button" className="underline" onClick={() => { setItemEdit(null); clearAiResult(); }}>
+                    {savedItemId || '미등록'} 불러오기
+                  </button>
+                </p>
+              ) : invalidItemId ? (
                 <p id="defect-item-hint" className="mt-1.5 text-xs text-danger">
                   품번은 제어 문자 없이 80자 이내로 입력해 주세요.
                 </p>
@@ -431,7 +444,9 @@ export default function DefectEditModal({
                 <p id="defect-item-hint" className="mt-1.5 text-xs text-warn">
                   기존 품번을 변경했습니다. 저장 후 기록을 다시 열어 AI 판정을 실행해 주세요.
                 </p>
-              ) : null}
+              ) : !itemLocked && (
+                <p className="mt-1.5 text-xs text-muted">같은 사진의 자주검사와 한도견본에도 반영됩니다.</p>
+              )}
             </div>
 
             <div>
