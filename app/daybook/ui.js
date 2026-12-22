@@ -50,7 +50,8 @@ async function fetchReport(search,signal) {
     stops.push(...(part.reviewQueue?.stops||[]));
     for(const row of part.reviewQueue?.aliases||[]){
       const old=aliases.get(row.sourceId);
-      aliases.set(row.sourceId,{...row,count:row.count+(old?.count||0)});
+      aliases.set(row.sourceId,{...row,count:row.count+(old?.count||0),
+        events:[...(old?.events||[]),...(row.events||[])]});
     }
     for(const w of part.warnings||[])warnings.add(w);
   }

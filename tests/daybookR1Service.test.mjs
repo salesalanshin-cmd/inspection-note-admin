@@ -46,12 +46,12 @@ test('MES identity mapping is inspection-only and ambiguous display names cannot
  const ev=splitEvents([{worker_name:'mes',id:1,kind:'inspection'},{worker_name:'mes',id:2,kind:'production',scan:{qtyGood:5}}],resolve,{});
  assert.equal(ev.inspections[0].worker,'b');assert.equal(ev.mobileScans[0].worker,'mes');
 });
-function mockDb() {
+function mockDb(extraInspections=[]) {
  const audit=[];
  const tables={worker_directory:staff,daybook_mes_sync:[{options:{holidays:[],holidayYears:[2026],inspections:[{code:'A',title:'순회검사'}]},plc_at:at('18:00')}],
    daybook_plc:[sample],daybook_downtime:[],daybook_r1_latest:audit,
    good_reports:[{worker_name:'a',id:'g',created_at:at('15:00')}],
-   daybook_source_events:[{worker_name:'a',id:'i',kind:'inspection',at:at('15:30'),title:'검사 · 순회검사'}],
+   daybook_source_events:[{worker_name:'a',id:'i',kind:'inspection',at:at('15:30'),title:'검사 · 순회검사'},...extraInspections],
    attendance_daily:staff.map(w=>({...w,work_date:date,judgment:'present',shift:'day',reviewed:true,estimated_clock_in:at('08:00'),estimated_clock_out:at('18:00')}))};
  return {audit,from(table){
    let data=tables[table]||[],one=false;
@@ -85,4 +85,28 @@ test('review requires manager role or web session, matched source and latest ver
  assert.deepEqual(await reviewR1(ctx,body,latest),{ok:true,version:1});
  await assert.rejects(reviewR1(ctx,body,latest));
  assert.equal(ctx.db.audit.length,1);
+});
+
+test('admin can read each unmapped MES event, never assigning it to a worker or returning it to mobile',async()=>{
+ const extra=['17:00','09:00'].map((h,i)=>({worker_name:'MES-unmapped',kind:'inspection',
+   id:'orphan-'+i,at:at(h),title:i?'검사 · 순회검사':'검사 · 출하검사',summary:'not for review'}));
+ const ctx={db:mockDb(extra),companyId:'co',admin:true};
+ const p={view:'range',name:'',start:date,end:date,r1:true};
+ const result=await readBook(ctx,p);
+ const row=result.reviewQueue.aliases.find(r=>r.pending);
+ assert.equal(row.count,2);
+ assert.equal(row.at,at('17:00'));
+ assert.deepEqual(row.events,extra.map(({at,title})=>({at,title})));
+ const app=await readBook({...ctx,admin:false},{...p,view:'day',name:'a'});
+ assert.ok(!app.reviewQueue);
+ assert.equal(app.days[0].events.filter(e=>e.kind==='inspection').length,1);
+});
+test('stale SHOT data with no intervals does not suggest perfect casting uptime',()=>{
+ const list=['주조','가공','주조'].map((process,i)=>({...day(['c','b','a'][i]),process}));
+ attachPeriods(list,[],periods([{...sample,assigned_workers:['a']}]),new Map(),now,at('14:30'));
+ assert.deepEqual(list.map(d=>d.utilizationPct),[null,100,98.3]);
+ assert.equal(list[0].downtimePct,null);
+ assert.equal(list[2].downtimeMinutes,10);
+ attachPeriods(list,[],[],new Map(),now,at('18:00'));
+ assert.equal(list[0].utilizationPct,100);
 });

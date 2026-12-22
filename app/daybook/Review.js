@@ -46,6 +46,22 @@ export function Reconcile({ day, refresh }) {
   </section>;
 }
 
+function InspectionTimeline({ row }) {
+  const [limit,setLimit]=useState(30);
+  if (!row.events?.length) return null;
+  const events=[...row.events].sort((a,b)=>Date.parse(b.at)-Date.parse(a.at));
+  return <section className="mb-4 rounded-lg border border-border p-3" aria-label="MES 검사 등록 이력">
+    <p className="mb-2 font-semibold">MES 검사 등록 이력 · {events.length}건</p>
+    <ol className="max-h-64 overflow-y-auto">
+      {events.slice(0,limit).map((e,i)=><li className="flex flex-wrap gap-x-3 border-t border-border py-1.5" key={i}>
+        <time dateTime={e.at} className="tabular-nums text-muted">{wall(e.at).replace('T',' ')}</time>
+        <span>{e.title}</span><span>{row.sourceId}</span>
+      </li>)}
+    </ol>
+    {events.length>limit&&<button type="button" className={button} onClick={()=>setLimit(n=>n+30)}>이력 더 보기 · {limit}/{events.length}</button>}
+  </section>;
+}
+
 function Entry({ row, workers, alias, ready, submit }) {
   const [selected,setSelected]=useState(alias?(row.name?[row.name]:[]):row.names);
   const [filter,setFilter]=useState('');
@@ -59,6 +75,7 @@ function Entry({ row, workers, alias, ready, submit }) {
         wall(row.start).replace('T',' ')+' ~ '+(row.end ? wall(row.end).replace('T',' '):'진행 중')}
       <span className="ml-2 text-muted">{alias?row.name:row.names.join(', ')}</span>
     </summary>
+    {alias&&<InspectionTimeline row={row}/>}
     <input type="search" placeholder="작업자 찾기" aria-label="작업자 찾기" className={field} value={filter} onChange={e=>setFilter(e.target.value)}/>
     <div className="my-2 grid max-h-48 gap-2 overflow-y-auto rounded-lg bg-bg p-2 sm:grid-cols-3 lg:grid-cols-5">
       {filtered.map(w=><label className="flex items-center gap-2" key={w.name}>
@@ -78,7 +95,7 @@ export default function Review({ queue,workers,refresh }) {
   const [search,setSearch]=useState('');
   const [limit,setLimit]=useState(30);
   if(!queue)return null;
-  const rows=queue[tab].filter(r=>(!pending||r.pending)&&[r.equipment,r.sourceId,r.title,r.date,r.name,...(r.names||[])].join(' ').toLowerCase().includes(search.trim().toLowerCase()));
+  const rows=queue[tab].filter(r=>(!pending||r.pending)&&[r.equipment,r.sourceId,r.title,r.date,r.name,...(r.names||[]),...(r.events||[]).map(e=>wall(e.at)+' '+e.title)].join(' ').toLowerCase().includes(search.trim().toLowerCase()));
   const count=key=>queue[key].filter(r=>r.pending).length;
   return <details className="rounded-xl border border-border bg-surface p-4 text-sm">
     <summary className="cursor-pointer font-bold">기간 내 설비·검사 담당자 확인
