@@ -4,6 +4,9 @@ import { createClient } from '@supabase/supabase-js';
 import { createServiceRoleClient } from '../lib/supabaseAdmin.js';
 import { fetchReadingDetail, fetchReadingReport, requestPhotoReading } from '../lib/inspection/clientApi.js';
 import { queryReadingDetail, queryReadingReport } from '../lib/inspection/readingQueries.js';
+import { correctConditionReading } from '../lib/inspection/adminCondition.js';
+import { conditionAction, conditionUnits, correctionError } from '../lib/inspection/conditionCorrection.js';
+import { readingStatus, updateReportReading } from '../lib/inspection/readingReport.js';
 import {
   buildReadingReport, formatMeasurement, formatResult, numericReading, readingPoints, unprocessedPhotos,
 } from '../lib/inspection/readingReport.js';
@@ -16,6 +19,67 @@ import {
 } from '../lib/inspection/adminAccess.js';
 
 const COMPANY = 'company-1';
+
+describe('관리자웹 생산조건 보정', () => {
+  const id = '11111111-1111-4111-8111-111111111111';
+  const header = { kind: 'production_condition', round_status: 'confirmed', id: 'round' };
+  const draft = { value: ' 0.00 ', unit: ' REV ', actor: ' 담당 ', expectedVersion: 0 };
+  const saved = { photo_id: id, status: 'manual', reading_type: 'numeric', value: '0.00', unit: 'REV',
+    corrected_by: '관리자웹 · 담당', version: 1 };
+
+  it('진행 및 확정 회차의 미판독과 판독 실패 사진은 입력, 값이 있으면 수정', () => {
+    for (const status of ['open', 'confirmed']) {
+      const h = { ...header, round_status: status };
+      for (const state of [null, {status:'processing'}, {status:'failed'}, {status:'unreadable'}])
+        assert.equal(conditionAction(h, state), '직접 입력');
+      assert.equal(conditionAction(h, saved), '수정');
+      assert.equal(conditionAction(h, {status:'read', value:'0'}), '수정');
+    }
+    assert.equal(conditionAction({ ...header, round_status:'cancelled' }, saved), '');
+    assert.equal(conditionAction({ ...header, kind:'equipment_check' }, saved), '');
+    assert.equal(conditionAction(header, { reading_type:'ox' }), '');
+    assert.deepEqual(conditionUnits({ item:{ title:'저속밸브', unit:'%, m/s' } }), ['REV','%','m/s']);
+  });
+
+  it('회사와 사진은 서버에서 지정하고 0과 소수점 자릿수를 유지한다', async () => {
+    const db = { rpc: async (name, args) => {
+      assert.equal(name, 'admin_correct_condition_reading');
+      assert.deepEqual(args, {p_company_id:COMPANY, p_photo_id:id, p_expected_version:0,
+        p_value:'0.00', p_unit:'REV', p_actor:'담당'});
+      return { data:saved, error:null };
+    } };
+    const result = await correctConditionReading(db, COMPANY, id, { ...draft, companyId:'other', photoId:'other', status:'read' });
+    assert.equal(result.reading, saved);
+    assert.equal(correctionError({ ...draft, value:'-1.02', unit:'℃' }), '');
+    for (const change of [{value:'1e3'}, {value:'123abc'}, {value:0}, {value:'2'.repeat(33)}, {actor:' '},
+      {unit:''}, {unit:'%, s'}, {unit:'x'.repeat(25)}, {expectedVersion:-1}, {expectedVersion:'1'}])
+      await assert.rejects(correctConditionReading(db, COMPANY, id, { ...draft, ...change }), {status:400});
+  });
+
+  it('동시 변경, 교체, 저장 결과 불명은 덮어쓰기나 자동 재시도 없이 종료한다', async () => {
+    for (const [error, status] of [[{message:'INSPECTION_READING_STALE'},409], [{code:'42501'},404], [{code:'22023'},400], [null,502]]) {
+      let calls = 0;
+      await assert.rejects(correctConditionReading({rpc:async () => { calls++; return {error}; }}, COMPANY, id, draft), { status });
+      assert.equal(calls, 1);
+    }
+  });
+
+  it('미판독 선택, 단위별 추세, 관리자 구분에 동시에 반영하고 오래된 응답은 무시한다', () => {
+    const photo = { id, header, item:{ id:'valve', process:'주조', sort_order:1 }, reading:null };
+    const report = buildReadingReport([photo]);
+    const result = updateReportReading(report, saved);
+    assert.equal(unprocessedPhotos(result.rows,result.columns).length,0);
+    assert.equal(report.measured,0);
+    assert.equal(result.corrected,1);
+    assert.equal(readingStatus(saved),'관리자 확인');
+    assert.equal(readingStatus({ ...saved, corrected_by:'촬영자' }),'작업자 확인');
+    assert.equal(readingPoints(result.rows,result.choices[0])[0].value,0);
+    const next = updateReportReading(result,{...saved, value:'2.20', unit:'%', version:2});
+    assert.equal(next.choices[0].unit,'%');
+    assert.equal(readingPoints(next.rows,next.choices[0])[0].value,2.2);
+    assert.equal(updateReportReading(next, saved),next);
+  });
+});
 
 describe('inspection admin access', () => {
   it('동일 사진을 다시 조회할 때 서버에서도 캐시 없이 최신 수치와 이력을 확인한다', async t => {

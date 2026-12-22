@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { conditionAction } from '../lib/inspection/conditionCorrection';
 import SignedImage from './SignedImage';
 import InspectionReadingDetail, { ReadingValue } from './InspectionReadingDetail';
 import { notifyAction } from '../lib/actionFeedback';
@@ -22,6 +23,12 @@ export default function InspectionRoundDetail({ id, editable = false, onChange, 
   const [reason, setReason] = useState('');
   const [saving, setSaving] = useState(false);
   const [photoId, setPhotoId] = useState(null);
+  const actorRef = useRef('');
+  const changeReading = useCallback(reading => {
+    setDetail(current => current && ({ ...current, items: current.items.map(item =>
+      item.active_photo && item.active_photo.id === reading.photo_id && (item.active_photo.reading?.version ?? 0) < reading.version
+        ? { ...item, active_photo: { ...item.active_photo, reading } } : item) }));
+  }, []);
   const header = detail?.header;
 
   useEffect(() => {
@@ -106,8 +113,13 @@ export default function InspectionRoundDetail({ id, editable = false, onChange, 
               {item.active_photo && <>
                 <button type="button" className="w-full rounded-lg bg-surface p-2 text-left hover:bg-accentSoft" onClick={() => setPhotoId(item.active_photo.id)}>
                   <ReadingValue reading={item.active_photo.reading} />
-                  <span className="text-xs text-accent">사진·이력 보기</span>
+                  <span className="mt-1 block text-xs text-accent">사진·이력 보기</span>
                 </button>
+                {editable && conditionAction(header, item.active_photo.reading) &&
+                  <button type="button" className="w-full rounded-lg border border-accent/30 bg-accentSoft px-2 py-2 font-semibold text-accent hover:border-accent"
+                    onClick={() => setPhotoId(item.active_photo.id)}>
+                    {conditionAction(header, item.active_photo.reading)}
+                  </button>}
                 <p>{inspectionTime(item.active_photo.captured_at)}</p>
                 <p className="text-muted">촬영자 {item.active_photo.worker_name || '미기록'}</p>
               </>}
@@ -116,7 +128,8 @@ export default function InspectionRoundDetail({ id, editable = false, onChange, 
           </figure>
         ))}
       </div>
-      {photoId && <InspectionReadingDetail photoId={photoId} onClose={() => setPhotoId(null)} />}
+      {photoId && <InspectionReadingDetail photoId={photoId} onClose={() => setPhotoId(null)}
+        actorRef={actorRef} onReadingChange={editable ? changeReading : undefined} />}
       {editable && header.round_status !== 'cancelled' && (
         <div className="flex flex-wrap gap-2">
           <button type="button" disabled={saving} className={button} onClick={() => begin('correct')}>LOT로 품번 채우기</button>

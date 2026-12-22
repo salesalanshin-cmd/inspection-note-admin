@@ -7,6 +7,7 @@ import { mayReferencePhoto, ReadingValue } from '../../components/InspectionRead
 import { requestPhotoReading } from '../../lib/inspection/clientApi';
 import { OCR_BATCH_SIZE, hasReadingResult, unprocessedPhotos } from '../../lib/inspection/readingReport';
 import { inspectionTime, roundLabels } from '../../lib/inspection/rounds';
+import { conditionAction } from '../../lib/inspection/conditionCorrection';
 
 const PAGE_SIZE = 20;
 const button = 'rounded-xl border border-border bg-surface px-3 py-2 text-sm font-medium hover:bg-surface2 disabled:opacity-50';
@@ -25,6 +26,10 @@ export default function ReadingTable({ report, onOpen, onRefresh, busy, onBusy }
   const batch = pending.filter(photo => selection.includes(photo.id));
   const showReferences = batch.some(mayReferencePhoto);
   const pages = Math.ceil(rows.length / PAGE_SIZE);
+
+  useEffect(() => {
+    setSelection(current => current.filter(id => pending.some(photo => photo.id === id)));
+  }, [report, page]);
 
   useEffect(() => {
     mounted.current = true;
@@ -81,7 +86,7 @@ export default function ReadingTable({ report, onOpen, onRefresh, busy, onBusy }
     <div ref={scroller} className="max-h-[65vh] overflow-auto rounded-2xl border border-border bg-surface" tabIndex={0}>
       <table className="w-full border-separate border-spacing-0 whitespace-nowrap text-left text-sm" aria-label="근무일·품번·LOT별 항목 수치·판정과 사진">
         <thead><tr>
-          <th scope="col" className={heading + ' left-0 !z-20'}>품번 / LOT</th>
+          <th scope="col" className={heading + ' md:left-0 md:!z-20'}>품번 / LOT</th>
           <th scope="col" className={heading}>근무일 / 설비</th>
           <th scope="col" className={heading}>회차 / 상태</th>
           {columns.map(item => <th scope="col" key={item.id} className={heading}>
@@ -92,7 +97,7 @@ export default function ReadingTable({ report, onOpen, onRefresh, busy, onBusy }
           const first = columns.find(item => photos.has(item.id));
           const openFirst = () => onOpen(photos.get(first.id).id);
           return <tr key={header.id} className="group cursor-zoom-in hover:bg-accentSoft" onClick={openFirst}>
-            <th scope="row" className="sticky left-0 z-[1] border-t border-border bg-surface px-3 py-2 group-hover:bg-accentSoft">
+            <th scope="row" className="md:sticky md:left-0 z-[1] border-t border-border bg-surface px-3 py-2 group-hover:bg-accentSoft">
               <button type="button" className="block text-left" onClick={e => { e.stopPropagation(); openFirst(); }}>
                 <span className="block">{header.part_no || '품번 미입력'}</span>
                 <span className="block text-accent">{header.lot_no || 'LOT 미입력'}</span>
@@ -102,6 +107,7 @@ export default function ReadingTable({ report, onOpen, onRefresh, busy, onBusy }
             <td className="border-t border-border px-3 py-2">{header.round_no}회차<span className="block text-muted">{roundLabels[header.round_status]}</span></td>
             {columns.map(item => {
               const photo = photos.get(item.id);
+              const action = photo && conditionAction(header, photo.reading);
               return <td key={item.id} className="border-t border-border px-3 py-2">
                 {!photo ? <span className="text-muted" aria-label="사진 없음">—</span>
                   : <div className="flex items-center gap-2" onClick={e => e.stopPropagation()}>
@@ -116,6 +122,8 @@ export default function ReadingTable({ report, onOpen, onRefresh, busy, onBusy }
                       </span>
                       <span>{photo.item.type_missing && <span className="block text-xs text-danger">판정유형 미지정</span>}<ReadingValue reading={photo.reading}/><span className="block text-xs text-muted">{inspectionTime(photo.captured_at).slice(5)}</span></span>
                     </button>
+                    {action && <button type="button" disabled={busy} className={button + ' text-accent'}
+                      onClick={() => onOpen(photo.id)}>{action}</button>}
                   </div>}
               </td>;
             })}
@@ -133,7 +141,7 @@ export default function ReadingTable({ report, onOpen, onRefresh, busy, onBusy }
         <span className="block">선택한 사진 {batch.length}장을 외부 OCR 서비스로 전송합니다.</span>
         {showReferences && <span className="mt-2 block">
           디케이메탈은 점검 사진 1장당 같은 설비·항목의 사진을 최대 2장까지 추가로 보낼 수 있습니다.
-          화면 구성이 비슷한 사진을 우선 선택하며 작업자가 확인한 수치와 단위도 함께 보냅니다.
+          화면 구성이 비슷한 사진을 우선 선택하며 작업자나 관리자가 확인한 수치와 단위도 함께 보냅니다.
         </span>}
         <span className="mt-2 block font-medium text-text">전송한 사진 수에 따라 판독 비용이 발생할 수 있습니다. 진행하시겠습니까?</span>
       </>}

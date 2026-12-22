@@ -1,11 +1,11 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RefreshCw, Search } from 'lucide-react';
 import InspectionReadingDetail from '../../components/InspectionReadingDetail';
 import { INSPECTION_KINDS, kindLabel } from '../../lib/inspection/adminAccess';
 import { fetchInspectionItems, fetchReadingReport } from '../../lib/inspection/clientApi';
-import { buildReadingReport, reportItemKey } from '../../lib/inspection/readingReport';
+import { buildReadingReport, reportItemKey, updateReportReading } from '../../lib/inspection/readingReport';
 import { addKstDays, formatKstISODate } from '../../lib/kst';
 import ReadingTable from './ReadingTable';
 import ReadingTrend from './ReadingTrend';
@@ -26,6 +26,10 @@ export default function InspectionReadingReport({ defaultDate }) {
   const [itemError, setItemError] = useState('');
   const [result, setResult] = useState(null);
   const [photoId, setPhotoId] = useState(null);
+  const actorRef = useRef('');
+  const changeReading = useCallback(reading => {
+    setResult(current => updateReportReading(current, reading));
+  }, []);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const dirty = Object.keys(filters).some(key => filters[key] !== query[key]);
@@ -112,7 +116,7 @@ export default function InspectionReadingReport({ defaultDate }) {
       : <>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="font-bold">{kindLabel(query.kind)} · {result.rows.length}회차 · LOT {result.lotCount}개</h2>
-          <p className="text-sm text-muted">수치 {result.measured}건 · 판정 {result.judgments}건 · 작업자 확인 {result.corrected}건 · 취소된 회차와 교체 전 사진 제외</p>
+          <p className="text-sm text-muted">수치 {result.measured}건 · 판정 {result.judgments}건 · 직접 입력·확인 {result.corrected}건 · 취소된 회차와 교체 전 사진 제외</p>
         </div>
         {result.missing.length > 0 && <details className="rounded-xl border border-border bg-surface p-3">
           <summary className="cursor-pointer font-semibold text-danger">판정유형 미지정 · {result.missing.length}개 항목</summary>
@@ -125,6 +129,7 @@ export default function InspectionReadingReport({ defaultDate }) {
         {(query.kind === 'production_condition' || result.choices.length > 0) && <ReadingTrend report={result} onOpen={setPhotoId} />}
         <ReadingTable report={result} onOpen={setPhotoId} onRefresh={refresh} busy={busy} onBusy={setBusy} />
       </>}
-    {photoId && <InspectionReadingDetail photoId={photoId} onClose={() => setPhotoId(null)} />}
+    {photoId && <InspectionReadingDetail photoId={photoId} onClose={() => setPhotoId(null)}
+      actorRef={actorRef} onReadingChange={busy ? undefined : changeReading} />}
   </div>;
 }

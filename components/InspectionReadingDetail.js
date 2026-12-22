@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { ZoomIn, ZoomOut } from 'lucide-react';
 import ModalShell from './ModalShell';
 import SignedImage from './SignedImage';
+import ConditionReadingForm from './ConditionReadingForm';
 import { fetchReadingDetail } from '../lib/inspection/clientApi';
 import { formatResult, hasReadingResult, readingStatus } from '../lib/inspection/readingReport';
 import { inspectionTime, roundLabels } from '../lib/inspection/rounds';
@@ -27,7 +28,9 @@ export function ReadingValue({ reading }) {
       : <span className="block font-bold tabular-nums text-text">{formatResult(reading, reading.choices)}</span>}
     {suggestion && <span className="block text-xs text-muted">AI 제안 · 미확인</span>}
     {reading.remark && <span className="block max-w-60 whitespace-pre-wrap break-words text-sm">{reading.remark}</span>}
-    {reading.status === 'manual' && <span className="block text-xs font-medium text-accent">작업자 확인 · {reading.corrected_by || '이름 미기록'}</span>}
+    {reading.status === 'manual' && <span className="block break-words text-xs font-medium text-accent">
+      {reading.corrected_by?.startsWith('관리자웹 · ') ? reading.corrected_by : '작업자 확인 · ' + (reading.corrected_by || '이름 미기록')}
+    </span>}
   </span>;
 }
 
@@ -49,30 +52,48 @@ function ReadingHistoryEntry({ entry, choices }) {
   </li>;
 }
 
-export default function InspectionReadingDetail({ photoId, onClose }) {
+export default function InspectionReadingDetail({ photoId, onClose, onReadingChange, actorRef }) {
   const [detail, setDetail] = useState(null);
   const [error, setError] = useState('');
   const [more, setMore] = useState(false);
   const [zoom, setZoom] = useState(false);
   const [revision, setRevision] = useState(0);
+  const [saving, setSaving] = useState(false);
+  const [notice, setNotice] = useState('');
   const photo = detail?.photo;
   const { item, header, reading } = photo || {};
 
   useEffect(() => {
-    const close = event => { if (event.key === 'Escape') onClose(); };
+    const close = event => { if (event.key === 'Escape' && !saving) onClose(); };
     window.addEventListener('keydown', close);
     return () => window.removeEventListener('keydown', close);
-  }, [onClose]);
+  }, [onClose, saving]);
 
   useEffect(() => {
     const abort = new AbortController();
     setError('');
     setDetail(null);
     fetchReadingDetail(photoId, null, abort.signal)
-      .then(data => { if (!abort.signal.aborted) setDetail(data); })
+      .then(data => {
+        if (abort.signal.aborted) return;
+        setDetail(data);
+        if (data.photo.reading) onReadingChange?.({ ...data.photo.reading, photo_id: data.photo.id });
+      })
       .catch(e => { if (!abort.signal.aborted) setError(e.message); });
     return () => abort.abort();
-  }, [photoId, revision]);
+  }, [photoId, revision, onReadingChange]);
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(''), 1000);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
+  function handleSaved(result) {
+    onReadingChange(result);
+    setNotice(reading?.version === result.version ? '이미 같은 값이 저장되어 있습니다.' : '저장했습니다.');
+    setRevision(v => v + 1);
+  }
 
   async function loadMore() {
     setMore(true);
@@ -88,8 +109,9 @@ export default function InspectionReadingDetail({ photoId, onClose }) {
     finally { setMore(false); }
   }
 
-  return <ModalShell title={item ? item.title : '점검 사진'} eyebrow="점검 사진 · 확인 및 수정 이력" onClose={onClose} maxWidthClass="md:max-w-6xl">
+  return <ModalShell title={item ? item.title : '점검 사진'} eyebrow="점검 사진 · 확인 및 수정 이력" onClose={saving ? undefined : onClose} maxWidthClass="md:max-w-6xl">
     <div className="p-4">
+      {notice && <p role="status" className="mb-3 font-medium text-accent">{notice}</p>}
       {error && <p role="alert" className="mb-3 text-danger">{error}</p>}
       {!photo ? <div className="text-sm text-muted">{error
         ? <button type="button" className={button} onClick={() => setRevision(v => v + 1)}>다시 조회</button>
@@ -121,6 +143,9 @@ export default function InspectionReadingDetail({ photoId, onClose }) {
               judge: reading?.ocr_judge, choice_code: reading?.ocr_choice_code }, reading?.choices)}</p>
             {reading?.corrected_at && <p>최종 확인 · {reading.corrected_by} · {inspectionTime(reading.corrected_at)}</p>}
           </div>
+          {onReadingChange && <ConditionReadingForm key={photo.id} photo={photo} actorRef={actorRef}
+            saving={saving} disabled={more} onBusy={setSaving} onSaved={handleSaved}
+            onRefresh={() => { setNotice(''); setRevision(v => v + 1); }} />}
           {reading?.status === 'manual' && reading.unit && mayReferencePhoto(photo) && <p className="text-muted">
             디케이메탈에서 같은 설비·항목의 비슷한 사진을 판독할 때 이 사진과 확인한 수치·단위를 참고할 수 있습니다.
           </p>}
@@ -129,8 +154,8 @@ export default function InspectionReadingDetail({ photoId, onClose }) {
           <ol className="divide-y divide-border">
             {detail.history.map(entry => <ReadingHistoryEntry key={entry.id} entry={entry} choices={reading?.choices} />)}
           </ol>
-          {detail.before && <button type="button" className={button} disabled={more} onClick={loadMore}>{more ? '조회 중…' : '이전 이력 더 보기'}</button>}
-          <button type="button" className={button} disabled={more} onClick={() => setRevision(v => v + 1)}>사진·이력 새로고침</button>
+          {detail.before && <button type="button" className={button} disabled={more || saving} onClick={loadMore}>{more ? '조회 중…' : '이전 이력 더 보기'}</button>}
+          <button type="button" className={button} disabled={more || saving} onClick={() => { setNotice(''); setRevision(v => v + 1); }}>사진·이력 새로고침</button>
         </div>
       </div>}
     </div>
