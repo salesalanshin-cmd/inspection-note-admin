@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { defectLabel } from '../lib/constants';
-import { getDisplayName } from '../lib/analytics';
+import { getDisplayName, inspectionTime } from '../lib/analytics';
 import {
   buildImageDownloadFilename,
   downloadRecordImage,
@@ -38,7 +38,7 @@ export default function InspectionHistoryDetailModal({ record, workerDirectory, 
           record.worker_name
             ? getDisplayName(record.worker_name, workerDirectory)
             : record.worker_name,
-          record.created_at
+          inspectionTime(record)
         ),
         ...(isDefect ? { bucket: 'defect-images' } : {}),
       });
@@ -128,7 +128,7 @@ export default function InspectionHistoryDetailModal({ record, workerDirectory, 
           <div>
             <div className="text-xs text-muted">촬영시각</div>
             <div className="font-medium text-text">
-              {record.created_at ? new Date(record.created_at).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' }) : '-'}
+              {inspectionTime(record) ? new Date(inspectionTime(record)).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' }) : '-'}
             </div>
           </div>
           <div>

@@ -2,7 +2,8 @@
 
 import { useMemo } from 'react';
 import { fivesErrorCode } from '../lib/constants';
-import { getDisplayName, recordsForWorkerInWorkRange, tagInspectionStage } from '../lib/analytics';
+import { getDisplayName, inspectionTime, inspectionWorkDate, recordsForWorkerInWorkRange, tagInspectionStage } from '../lib/analytics';
+import { formatISODate } from '../lib/dateRange';
 import ModalShell from './ModalShell';
 import SignedImage from './SignedImage';
 import InspectionBadges from './InspectionBadges';
@@ -34,7 +35,7 @@ function FrequentRecordCard({ record }) {
         )}
       </div>
       <div className="p-2 text-[10px] text-muted md:text-xs">
-        {record.created_at ? new Date(record.created_at).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' }) : ''}
+        {inspectionTime(record) ? new Date(inspectionTime(record)).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' }) : ''}
       </div>
     </div>
   );
@@ -87,25 +88,17 @@ export default function WorkerDailyDetailModal({
   onClose,
 }) {
   const frequentRecords = useMemo(() => {
-    const combined = [
-      ...(defects || []).map((r) => ({ ...r, recordType: 'defect' })),
-      ...(goods || []).map((r) => ({ ...r, recordType: 'good' })),
-    ];
-    const workerRecords = combined.filter((r) => r.worker_name === workerName);
+    const workDate = formatISODate(date);
+    const matches = row => row.worker_name === workerName &&
+      inspectionWorkDate(row, attendanceRows) === workDate;
     const dayRecords = [
-      ...recordsForWorkerInWorkRange(defects, workerName, date).map((r) => ({
-        ...r,
-        recordType: 'defect',
-      })),
-      ...recordsForWorkerInWorkRange(goods, workerName, date).map((r) => ({
-        ...r,
-        recordType: 'good',
-      })),
+      ...defects.filter(matches).map(r => ({ ...r, recordType: 'defect' })),
+      ...goods.filter(matches).map(r => ({ ...r, recordType: 'good' })),
     ];
     return dayRecords
-      .sort((a, b) => new Date(a.created_at) - new Date(b.created_at))
+      .sort((a, b) => new Date(inspectionTime(a)) - new Date(inspectionTime(b)))
       .map((r) => {
-        const { stage } = tagInspectionStage(r, workerDirectory, workerRecords, attendanceRows);
+        const { stage } = tagInspectionStage(r, workerDirectory, dayRecords, attendanceRows);
         return { ...r, stage, listKey: `${r.recordType}-${r.id}` };
       });
   }, [defects, goods, workerName, date, workerDirectory, attendanceRows]);

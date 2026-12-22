@@ -5,7 +5,9 @@ import { notifyAction } from '../lib/actionFeedback';
 import { useMemo, useState } from 'react';
 import { ArrowLeft } from 'lucide-react';
 import { defectLabel } from '../lib/constants';
-import { getDisplayName, groupWorkerRecordsByDate, tagInspectionStage } from '../lib/analytics';
+import { useAttendanceDailyMap } from '../lib/attendance/useAttendanceDailyMap';
+import { formatISODate } from '../lib/dateRange';
+import { getDisplayName, groupWorkerRecordsByDate, inspectionTime, tagInspectionStage } from '../lib/analytics';
 import {
   buildImageDownloadFilename,
   downloadRecordImage,
@@ -45,7 +47,6 @@ export default function WorkerHistoryModal({
   defects,
   goods,
   workerDirectory,
-  attendanceByWorker,
   onItemSaved,
   onClose,
 }) {
@@ -54,33 +55,40 @@ export default function WorkerHistoryModal({
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState(null);
 
-  const combinedRecords = useMemo(
+  const workerRecords = useMemo(
     () => [
-      ...(defects || []).map((r) => ({ ...r, recordType: 'defect' })),
-      ...(goods || []).map((r) => ({ ...r, recordType: 'good' })),
+      ...defects.filter(r => r.worker_name === workerName).map(r => ({ ...r, recordType: 'defect' })),
+      ...goods.filter(r => r.worker_name === workerName).map(r => ({ ...r, recordType: 'good' })),
     ],
-    [defects, goods]
+    [defects, goods, workerName]
   );
 
-  const attendanceRows = attendanceByWorker?.get?.(workerName);
+  // 전체 이력은 모달을 열 때 선택된 작업자 한 명만 조회한다.
+  const range = useMemo(() => {
+    let start = '';
+    let end = '';
+    for (const row of workerRecords) {
+      const at = inspectionTime(row);
+      if (!at) continue;
+      const date = formatISODate(at);
+      if (!start || date < start) start = date;
+      if (date > end) end = date;
+    }
+    return { start, end };
+  }, [workerRecords]);
+  const attendanceByWorker = useAttendanceDailyMap(range.start, range.end, { workerName, inspection: true });
+  const attendanceRows = attendanceByWorker.get(workerName);
 
   const dateGroups = useMemo(
-    () => groupWorkerRecordsByDate(combinedRecords, workerName, attendanceRows),
-    [combinedRecords, workerName, attendanceRows]
-  );
-
-  const workerRecords = useMemo(
-    () => combinedRecords.filter((r) => r.worker_name === workerName),
-    [combinedRecords, workerName]
+    () => groupWorkerRecordsByDate(workerRecords, workerName, attendanceRows),
+    [workerRecords, workerName, attendanceRows]
   );
 
   const dayRecords = useMemo(() => {
     if (!selectedDate) return [];
-    const group = dateGroups.find((g) => g.date === selectedDate);
-    return (group?.records || []).map((r) =>
-      enrichRecord(r, workerDirectory, workerRecords, attendanceRows)
-    );
-  }, [dateGroups, selectedDate, workerDirectory, workerRecords, attendanceRows]);
+    const rows = dateGroups.find(g => g.date === selectedDate)?.records || [];
+    return rows.map(r => enrichRecord(r, workerDirectory, rows, attendanceRows));
+  }, [dateGroups, selectedDate, workerDirectory, attendanceRows]);
 
   const previewItem = previewRecord && dayRecords.find(row => row.listKey === previewRecord.listKey);
   const isDefectPreview = previewItem?.recordType === 'defect';
@@ -103,7 +111,7 @@ export default function WorkerHistoryModal({
         imageUrl: previewItem.image_url,
         filename: buildImageDownloadFilename(
           getDisplayName(workerName, workerDirectory),
-          previewItem.created_at
+          inspectionTime(previewItem)
         ),
         ...(isDefectPreview ? { bucket: 'defect-images' } : {}),
       });
@@ -201,7 +209,7 @@ export default function WorkerHistoryModal({
                       <div className="truncate font-semibold text-accent" title={r.item_id || undefined}>
                         품번 {r.item_id || '미등록'}
                       </div>
-                      {r.created_at ? new Date(r.created_at).toLocaleTimeString('ko-KR', { timeZone: 'Asia/Seoul' }) : ''}
+                      {inspectionTime(r) ? new Date(inspectionTime(r)).toLocaleTimeString('ko-KR', { timeZone: 'Asia/Seoul' }) : ''}
                     </div>
                   </button>
                 ))}
@@ -251,8 +259,8 @@ export default function WorkerHistoryModal({
               </div>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs text-muted">
-                  {previewItem.created_at
-                    ? new Date(previewItem.created_at).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })
+                  {inspectionTime(previewItem)
+                    ? new Date(inspectionTime(previewItem)).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })
                     : ''}
                 </p>
                 {previewItem.image_url ? (

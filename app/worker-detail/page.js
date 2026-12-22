@@ -6,7 +6,7 @@ import { Suspense, useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useReports } from '../../lib/useReports';
 import {
-  buildFrequentInspectionCompliance,
+  buildFrequentInspectionComplianceForDates,
   buildWorkerDisplayNameMap,
   collectAllWorkerNames,
   formatClockMinutesAsHm,
@@ -15,6 +15,8 @@ import {
   getRemovedWorkerNames,
   getWorkDateForRecord,
   getWorkerClockPattern,
+  groupWorkerRecordsByDate,
+  inspectionTime,
   isDocumentDutyEnabled,
   recordsForWorkerInWorkRange,
   resolveWorkerShiftInfo,
@@ -78,6 +80,11 @@ function shiftLabel(shift) {
   return '주간';
 }
 
+function shiftSourceLabel(source) {
+  if (source === 'attendance') return '근태';
+  return source === 'manual' ? '수동지정' : '자동판단';
+}
+
 function pct(done, expected) {
   if (!expected) return null;
   return Math.round((done / expected) * 100);
@@ -87,6 +94,7 @@ function workDateReason(createdAt, workDate) {
   const d = new Date(createdAt);
   if (Number.isNaN(d.getTime())) return '';
   const md = formatMd(workDate);
+  if (getWorkDateForRecord(createdAt) !== workDate) return `근태를 반영해 ${md} 근무일에 귀속됨`;
   const hh = pad(getKstHours(d));
   const mm = pad(getKstMinutes(d));
   const ss = pad(getKstSeconds(d));
@@ -202,10 +210,12 @@ function WorkerDetailContent() {
   const searchParams = useSearchParams();
   const { loading, error, truncated, defects, goods, fives, docs, workerDirectory } = useReports();
   const [dateRange, setDateRange] = useState(() => getRecentDaysRange(7));
-  const attendanceByWorker = useAttendanceDailyMap(dateRange.start, dateRange.end, {
-    enabled: isDateRangeValid(dateRange),
-  });
   const [selectedName, setSelectedName] = useState(() => searchParams.get('name') || '');
+  const attendanceByWorker = useAttendanceDailyMap(dateRange.start, dateRange.end, {
+    enabled: !loading && !!selectedName && isDateRangeValid(dateRange),
+    workerName: selectedName,
+    inspection: true,
+  });
 
   const displayMap = useMemo(
     () => buildWorkerDisplayNameMap(workerDirectory),
@@ -254,14 +264,24 @@ function WorkerDetailContent() {
     };
   }, [selectedName, defects, goods, fives, docs]);
 
+  const inspectionDays = useMemo(() => {
+    const photos = [
+      ...workerRecords.goods.map(r => ({ ...r, recordType: 'good' })),
+      ...workerRecords.defects.map(r => ({ ...r, recordType: 'defect' })),
+    ];
+    const groups = groupWorkerRecordsByDate(photos, selectedName, attendanceByWorker.get(selectedName));
+    return new Map(groups.map(group => [group.date, group.records]));
+  }, [workerRecords, selectedName, attendanceByWorker]);
+
   const timeline = useMemo(() => {
     if (!selectedName || !isDateRangeValid(dateRange)) return [];
 
     const items = [];
-    const pushItem = (record, kind, typeLabel, { useAttendance = false } = {}) => {
-      if (!record?.created_at) return;
-      let workDate = getWorkDateForRecord(record.created_at);
-      if (useAttendance) {
+    const pushItem = (record, kind, typeLabel, photoDate) => {
+      const createdAt = photoDate ? inspectionTime(record) : record.created_at;
+      if (!createdAt) return;
+      let workDate = photoDate || getWorkDateForRecord(createdAt);
+      if (kind === 'document') {
         const resolved = resolveRecordShift({
           workerName: record.worker_name,
           timestamp: record.created_at,
@@ -279,35 +299,27 @@ function WorkerDetailContent() {
         typeLabel,
         record,
         workDate,
-        createdAt: record.created_at,
+        createdAt,
       });
     };
 
-    for (const record of workerRecords.goods) {
-      const { stage } = tagInspectionStage(
-        record,
-        workerDirectory,
-        workerRecords.all,
-        attendanceByWorker.get(record.worker_name)
-      );
-      const stagePart = SHIFT_STAGES.includes(stage) ? stage.replace('품', '') : stage;
-      pushItem(record, 'frequent', `자주검사-${stagePart}`, { useAttendance: true });
-    }
-    for (const record of workerRecords.defects) {
-      const { stage } = tagInspectionStage(
-        record,
-        workerDirectory,
-        workerRecords.all,
-        attendanceByWorker.get(record.worker_name)
-      );
-      const suffix = SHIFT_STAGES.includes(stage) ? `-${stage.replace('품', '')}` : '';
-      pushItem(record, 'defect', `불량기록${suffix}`);
+    for (const [day, photos] of inspectionDays) {
+      if (day < dateRange.start || day > dateRange.end) continue;
+      for (const record of photos) {
+        const { stage } = tagInspectionStage(record, workerDirectory, photos, attendanceByWorker.get(selectedName));
+        const shortStage = SHIFT_STAGES.includes(stage) ? stage.replace('품', '') : '';
+        if (record.recordType === 'good') {
+          pushItem(record, 'frequent', `자주검사-${shortStage || stage}`, day);
+        } else {
+          pushItem(record, 'defect', shortStage ? `불량기록-${shortStage}` : '불량기록', day);
+        }
+      }
     }
     for (const record of workerRecords.fives) {
       pushItem(record, 'fives', '3정5S');
     }
     for (const record of workerRecords.docs) {
-      pushItem(record, 'document', '문서스캔', { useAttendance: true });
+      pushItem(record, 'document', '문서스캔');
     }
 
     const shiftCache = new Map();
@@ -318,8 +330,9 @@ function WorkerDetailContent() {
           resolveWorkerShiftInfo(
             selectedName,
             workerDirectory,
-            workerRecords.all,
-            new Date(`${item.workDate}T00:00:00`)
+            inspectionDays.get(item.workDate) || workerRecords.all,
+            new Date(`${item.workDate}T12:00:00+09:00`),
+            attendanceByWorker.get(selectedName)
           )
         );
       }
@@ -330,7 +343,7 @@ function WorkerDetailContent() {
 
     items.sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
     return items;
-  }, [selectedName, dateRange, workerRecords, workerDirectory, attendanceByWorker]);
+  }, [selectedName, dateRange, workerRecords, workerDirectory, attendanceByWorker, inspectionDays]);
 
   const groupedTimeline = useMemo(() => {
     const groups = [];
@@ -350,7 +363,7 @@ function WorkerDetailContent() {
     if (!selectedName || !isDateRangeValid(dateRange)) return null;
 
     const weekdayDates = eachDateInRange(dateRange).filter(
-      (dateStr) => !isWeekend(new Date(`${dateStr}T00:00:00`))
+      (dateStr) => !isWeekend(new Date(`${dateStr}T12:00:00+09:00`))
     );
 
     const handlesFrequent = directoryRow?.handles_frequent_check ?? true;
@@ -365,22 +378,21 @@ function WorkerDetailContent() {
     const docsExpected = handlesDocuments ? weekdayDates.length : 0;
 
     const shiftCounts = { day: 0, night: 0, unknown: 0 };
-    const activityDates = new Set(timeline.map((item) => item.workDate));
+    const workDates = weekdayDates.map(day => new Date(`${day}T12:00:00+09:00`));
+    const byDay = handlesFrequent ? buildFrequentInspectionComplianceForDates(
+      workerRecords.defects,
+      workerRecords.goods,
+      workerRecords.fives,
+      workDates,
+      new Set(),
+      workerDirectory,
+      PROCESS_FILTER_ALL,
+      attendanceByWorker
+    ) : [];
 
-    for (const dateStr of weekdayDates) {
-      const workDate = new Date(`${dateStr}T00:00:00`);
-
+    for (const [index, workDate] of workDates.entries()) {
       if (handlesFrequent) {
-        const compliance = buildFrequentInspectionCompliance(
-          defects,
-          goods,
-          fives,
-          workDate,
-          new Set(),
-          workerDirectory,
-          PROCESS_FILTER_ALL
-        );
-        const row = compliance.find((r) => r.worker_name === selectedName);
+        const row = byDay[index].find(r => r.worker_name === selectedName);
         if (row && !row.noData) {
           for (const stage of SHIFT_STAGES) {
             if (row[stage]?.done === true) frequentDone += 1;
@@ -396,14 +408,8 @@ function WorkerDetailContent() {
       }
     }
 
-    for (const dateStr of activityDates) {
-      const info = resolveWorkerShiftInfo(
-        selectedName,
-        workerDirectory,
-        workerRecords.all,
-        new Date(`${dateStr}T00:00:00`)
-      );
-      shiftCounts[info.shift] = (shiftCounts[info.shift] || 0) + 1;
+    for (const { shiftInfo } of groupedTimeline) {
+      shiftCounts[shiftInfo.shift] += 1;
     }
 
     const manualShift = getManualWorkerShift(workerDirectory, selectedName);
@@ -430,7 +436,7 @@ function WorkerDetailContent() {
       docsDone,
       docsExpected,
       shiftCounts,
-      activityDayCount: activityDates.size,
+      activityDayCount: groupedTimeline.length,
       manualShift,
       clockPattern,
       typeCounts,
@@ -439,8 +445,8 @@ function WorkerDetailContent() {
     selectedName,
     dateRange,
     directoryRow,
-    defects,
-    goods,
+    attendanceByWorker,
+    groupedTimeline,
     fives,
     docs,
     workerDirectory,
@@ -501,17 +507,13 @@ function WorkerDetailContent() {
             {summary ? (
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
                 <StatCard
-                  label="근무조 판정"
+                  label="기본 근무조"
                   value={
                     summary.manualShift
                       ? `수동 ${shiftLabel(summary.manualShift)}`
-                      : '자동판단'
+                      : '일자별 판정'
                   }
-                  sub={
-                    summary.manualShift
-                      ? `디렉터리 고정값. 활동일 주간 ${summary.shiftCounts.day} · 야간 ${summary.shiftCounts.night} · 미정 ${summary.shiftCounts.unknown}`
-                      : `활동 근무일 기준 주간 ${summary.shiftCounts.day} · 야간 ${summary.shiftCounts.night} · 미정 ${summary.shiftCounts.unknown}`
-                  }
+                  sub={`활동 근무일 기준 주간 ${summary.shiftCounts.day} · 야간 ${summary.shiftCounts.night} · 미정 ${summary.shiftCounts.unknown}`}
                   tone={summary.manualShift ? 'accent' : 'default'}
                 />
                 <StatCard
@@ -570,7 +572,7 @@ function WorkerDetailContent() {
 
             {groupedTimeline.length === 0 ? (
               <div className="rounded-xl border border-border bg-surface px-4 py-12 text-center text-sm text-muted">
-                선택한 기간에 기록이 없습니다. 근무일(08:00 경계) 기준으로 필터합니다.
+                선택한 근무일에 기록이 없습니다.
               </div>
             ) : (
               <div className="space-y-4">
@@ -583,7 +585,7 @@ function WorkerDetailContent() {
                       <span className="text-xs text-muted">{group.workDate}</span>
                       <span className="rounded-full bg-surface px-2 py-0.5 text-xs font-medium text-text">
                         {shiftLabel(group.shiftInfo?.shift)}
-                        {group.shiftInfo?.shiftSource === 'manual' ? ' · 수동지정' : ' · 자동판단'}
+                         · {shiftSourceLabel(group.shiftInfo?.shiftSource)}
                       </span>
                       <span className="text-xs text-muted">{group.items.length}건</span>
                     </header>
@@ -603,7 +605,7 @@ function WorkerDetailContent() {
                             </div>
                             <div className="mt-1 text-xs leading-relaxed text-muted">
                               소속 근무일 {formatMd(item.workDate)} · 그날 근무조 {shiftLabel(item.shiftInfo?.shift)}
-                              {item.shiftInfo?.shiftSource === 'manual' ? '(수동)' : '(자동)'}
+                              ({shiftSourceLabel(item.shiftInfo?.shiftSource)})
                               <span className="mx-1.5 text-border">·</span>
                               {item.reason}
                             </div>

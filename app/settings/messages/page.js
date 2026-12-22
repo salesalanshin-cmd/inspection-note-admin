@@ -14,6 +14,7 @@ import {
 } from '../../../lib/analytics';
 import { getRecentDaysRange, formatISODate, startOfLocalDay as startOfDay } from '../../../lib/dateRange';
 import { DEFAULT_PROCESS_FILTER } from '../../../lib/constants';
+import { useAttendanceDailyMap } from '../../../lib/attendance/useAttendanceDailyMap';
 import { useReports } from '../../../lib/useReports';
 import PageHeader from '../../../components/PageHeader';
 import ListTruncationNotice from '../../../components/ListTruncationNotice';
@@ -253,6 +254,9 @@ export default function MessagesSettingsPage() {
     [selectedDate]
   );
   const isSelectedToday = selectedWorkDateStr === todayWorkDateStr;
+  const attendanceByWorker = useAttendanceDailyMap(selectedWorkDateStr, selectedWorkDateStr, {
+    enabled: !reportsLoading, inspection: true,
+  });
 
   const statusRows = useMemo(
     () =>
@@ -264,9 +268,10 @@ export default function MessagesSettingsPage() {
         workerDirectory,
         now,
         selectedDate,
-        processFilter
+        processFilter,
+        attendanceByWorker
       ),
-    [defects, goods, fives, docs, workerDirectory, now, selectedDate, processFilter]
+    [defects, goods, fives, docs, workerDirectory, now, selectedDate, processFilter, attendanceByWorker]
   );
 
   const okRows = useMemo(

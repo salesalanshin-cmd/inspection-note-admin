@@ -7,11 +7,14 @@ import { useReports } from '../../lib/useReports';
 import { filterDefectGallery } from '../../lib/defectFilters';
 import {
   buildFrequentInspectionCompliance,
+  buildFrequentInspectionComplianceForDates,
   buildWorkerDisplayNameMap,
   complianceStagesForDots,
   countNonCompliantStages,
   getExcludedWorkerNames,
   groupComplianceByShift,
+  inspectionTime,
+  inspectionWorkDate,
   sortComplianceByShift,
   tagInspectionStage,
 } from '../../lib/analytics';
@@ -26,13 +29,12 @@ import {
 import {
   countDaysInRange,
   eachDateInRange,
-  filterByCreatedAtDateRange,
   formatISODate,
   getRecentDaysRange,
   isDateRangeValid,
   startOfLocalDay as startOfDay,
 } from '../../lib/dateRange';
-import { useAttendanceDailyMap } from '../../lib/attendance/useAttendanceDailyMap';
+import { loadAttendanceDailyMap, useAttendanceDailyMap } from '../../lib/attendance/useAttendanceDailyMap';
 import { useGalleryBatchSelect } from '../../lib/useGalleryBatchSelect';
 import {
   buildImageDownloadFilename,
@@ -146,6 +148,7 @@ function ShiftBadge({ shift, shiftSource }) {
       >
         {isDay ? '주간' : '야간'}
       </span>
+      {shiftSource === 'attendance' ? <span className="text-xs text-muted">근태</span> : null}
       {shiftSource === 'manual' ? (
         <span className="text-xs text-muted" title="작업자 관리에서 고정 설정됨">
           🔒
@@ -197,9 +200,9 @@ function getGallerySortValue(record, key) {
     case 'worker_name':
       return record.worker_name || '';
     case 'created_at':
-      return record.created_at ? new Date(record.created_at).getTime() : 0;
+      return Date.parse(inspectionTime(record)) || 0;
     default:
-      return record.created_at ? new Date(record.created_at).getTime() : 0;
+      return Date.parse(inspectionTime(record)) || 0;
   }
 }
 
@@ -228,6 +231,7 @@ export default function FrequentCheckPage() {
   // ——— 현황 ———
   const [date, setDate] = useState(() => startOfDay(new Date()));
   const [processFilter, setProcessFilter] = useState(DEFAULT_PROCESS_FILTER);
+  const [exporting, setExporting] = useState(false);
   const [exportDateRange, setExportDateRange] = useState(() => getRecentDaysRange(7));
   const [sortKey, setSortKey] = useState('nonCompliant');
   const [sortDir, setSortDir] = useState('desc');
@@ -244,20 +248,15 @@ export default function FrequentCheckPage() {
   const { selectedIds, selectedCount, toggle, selectAll, clearAll, isSelected } =
     useGalleryBatchSelect((item) => item.listKey);
 
-  const attendanceRange = useMemo(() => {
-    let start = galleryDateRange.start;
-    let end = galleryDateRange.end;
-    for (const row of [...(defects || []), ...(goods || [])]) {
-      if (!row?.created_at) continue;
-      const key = formatISODate(row.created_at);
-      if (key < start) start = key;
-      if (key > end) end = key;
-    }
-    return { start, end };
-  }, [galleryDateRange.start, galleryDateRange.end, defects, goods]);
-  const attendanceByWorker = useAttendanceDailyMap(attendanceRange.start, attendanceRange.end, {
-    enabled: !loading,
+  const attendanceDay = formatISODate(date);
+  const galleryAttendance = useAttendanceDailyMap(galleryDateRange.start, galleryDateRange.end, {
+    enabled: !loading && isDateRangeValid(galleryDateRange), inspection: true,
   });
+  const inGallery = isDateRangeValid(galleryDateRange) && galleryDateRange.start <= attendanceDay && attendanceDay <= galleryDateRange.end;
+  const dayAttendance = useAttendanceDailyMap(attendanceDay, attendanceDay, {
+    enabled: !loading && !inGallery, inspection: true,
+  });
+  const attendanceByWorker = inGallery ? galleryAttendance : dayAttendance;
 
   const excludedNames = useMemo(
     () => getExcludedWorkerNames(workerDirectory),
@@ -278,9 +277,10 @@ export default function FrequentCheckPage() {
         date,
         excludedNames,
         workerDirectory,
-        processFilter
+        processFilter,
+        attendanceByWorker
       ),
-    [defects, goods, fives, date, excludedNames, workerDirectory, processFilter]
+    [defects, goods, fives, date, excludedNames, workerDirectory, processFilter, attendanceByWorker]
   );
 
   const groupedCompliance = useMemo(() => {
@@ -294,7 +294,7 @@ export default function FrequentCheckPage() {
   const exportDayCount = countDaysInRange(exportDateRange);
   const exportRangeValid = isDateRangeValid(exportDateRange);
   const exportRangeTooLong = exportRangeValid && exportDayCount > MAX_EXPORT_DAYS;
-  const canExport = exportRangeValid && !exportRangeTooLong;
+  const canExport = exportRangeValid && !exportRangeTooLong && !exporting;
 
   const photoRows = useMemo(
     () => buildInspectionPhotoRows(defects, goods),
@@ -302,7 +302,12 @@ export default function FrequentCheckPage() {
   );
 
   const dateFilteredPhotos = useMemo(
-    () => filterByCreatedAtDateRange(photoRows, galleryDateRange),
+    () => photoRows.filter(row => {
+      const at = inspectionTime(row);
+      if (!at || !isDateRangeValid(galleryDateRange)) return false;
+      const day = formatISODate(at);
+      return day >= galleryDateRange.start && day <= galleryDateRange.end;
+    }),
     [photoRows, galleryDateRange]
   );
 
@@ -316,18 +321,18 @@ export default function FrequentCheckPage() {
 
   const galleryFiltered = useMemo(() => {
     const filtered = filterDefectGallery(dateFilteredPhotos, { worker: galleryWorker, productQuery });
-    const byWorker = new Map();
+    // 필터로 가려진 같은 근무일의 다른 사진도 근무조 판단에 포함한다.
+    const keyFor = r => `${r.worker_name}|${inspectionWorkDate(r, galleryAttendance.get(r.worker_name))}`;
+    const byWorkerDay = new Map(filtered.map(r => [keyFor(r), []]));
     for (const r of photoRows) {
-      if (!r.worker_name) continue;
-      if (!byWorker.has(r.worker_name)) byWorker.set(r.worker_name, []);
-      byWorker.get(r.worker_name).push(r);
+      if (r.worker_name && !r.is_deleted) byWorkerDay.get(keyFor(r))?.push(r);
     }
     const enriched = filtered.map((r) => {
       const { stage, shift } = tagInspectionStage(
         r,
         workerDirectory,
-        byWorker.get(r.worker_name) || [r],
-        attendanceByWorker.get(r.worker_name)
+        byWorkerDay.get(keyFor(r)) || [r],
+        galleryAttendance.get(r.worker_name)
       );
       return { ...r, stage, shift };
     });
@@ -338,47 +343,56 @@ export default function FrequentCheckPage() {
     productQuery,
     photoRows,
     workerDirectory,
-    attendanceByWorker,
+    galleryAttendance,
     gallerySortKey,
     gallerySortDir,
   ]);
 
   const canExportGallery =
     isDateRangeValid(galleryDateRange) && galleryFiltered.length > 0;
-  const currentPhoto = selectedPhoto && photoRows.find(row => row.listKey === selectedPhoto.listKey);
+  const currentPhoto = selectedPhoto && (
+    galleryFiltered.find(row => row.listKey === selectedPhoto.listKey)
+    || photoRows.find(row => row.listKey === selectedPhoto.listKey)
+  );
 
   const selectedGalleryRecords = useMemo(
     () => galleryFiltered.filter((r) => selectedIds.has(r.listKey)),
     [galleryFiltered, selectedIds]
   );
 
-  function handleExportExcel() {
-    const dates = eachDateInRange(exportDateRange);
-    const rows = [];
-
-    for (const dateStr of dates) {
-      const dayCompliance = buildFrequentInspectionCompliance(
+  async function handleExportExcel() {
+    if (!canExport) return;
+    setExporting(true);
+    try {
+      const dates = eachDateInRange(exportDateRange);
+      const attendance = await loadAttendanceDailyMap(exportDateRange.start, exportDateRange.end, { inspection: true });
+      const byDate = buildFrequentInspectionComplianceForDates(
         defects,
         goods,
         fives,
-        new Date(`${dateStr}T00:00:00`),
+        dates.map(day => new Date(`${day}T12:00:00+09:00`)),
         excludedNames,
         workerDirectory,
-        processFilter
+        processFilter,
+        attendance
       );
-      const sorted = sortComplianceByShift(dayCompliance);
-      rows.push(...complianceToExportRows(dateStr, sorted, displayMap));
+      const rows = byDate.flatMap((items, index) =>
+        complianceToExportRows(dates[index], sortComplianceByShift(items), displayMap)
+      );
+      exportToExcel(
+        rows,
+        `자주검사현황_${formatDateRangeForFilename(exportDateRange.start, exportDateRange.end)}.xlsx`
+      );
+    } catch {
+      notifyAction('근태와 자주검사 현황을 확인하지 못해 엑셀을 만들지 못했습니다.', 'error');
+    } finally {
+      setExporting(false);
     }
-
-    exportToExcel(
-      rows,
-      `자주검사현황_${formatDateRangeForFilename(exportDateRange.start, exportDateRange.end)}.xlsx`
-    );
   }
 
   function handleExportGalleryExcel() {
     const rows = galleryFiltered.map((r) => ({
-      촬영일시: formatExportDateTime(r.created_at),
+      촬영일시: formatExportDateTime(inspectionTime(r)),
       작업자: displayMap.get(r.worker_name) || r.worker_name || '',
       구분: r.recordType === 'good' ? '양품' : '불량',
       품번: r.item_id || '',
@@ -437,7 +451,7 @@ export default function FrequentCheckPage() {
         imageUrl: r.image_url,
         filename: buildImageDownloadFilename(
           r.worker_name ? displayMap.get(r.worker_name) || r.worker_name : r.worker_name,
-          r.created_at
+          inspectionTime(r)
         ),
         ...(r.recordType === 'defect' ? { bucket: 'defect-images' } : {}),
       }));
@@ -503,8 +517,7 @@ export default function FrequentCheckPage() {
               aside={
                 <>
                   <p className="text-xs text-muted md:text-right">
-                    시프트가 고정(🔒)된 작업자는 설정값을 우선 적용합니다. 미정인 작업자는 당일 기록
-                    시간대로 자동 판단하며, 기록이 없으면 데이터 없음으로 표시됩니다.
+                    근무조는 해당 날짜의 근태와 촬영 기록을 기준으로 판단합니다. 🔒는 작업자 관리에서 지정한 근무조입니다.
                   </p>
                   {exportRangeTooLong ? (
                     <p className="text-xs text-warn md:text-right">
@@ -522,7 +535,7 @@ export default function FrequentCheckPage() {
                 disabled={!canExport}
                 className={exportBtnClass}
               >
-                현황 엑셀
+                {exporting ? '엑셀 준비 중…' : '현황 엑셀'}
               </button>
               <DateRangePicker value={exportDateRange} onChange={setExportDateRange} />
             </FilterToolbar>
@@ -769,7 +782,7 @@ export default function FrequentCheckPage() {
                             품번 {r.item_id || '미등록'}
                           </div>
                           <div className="mt-0.5 text-muted">
-                            {r.created_at ? new Date(r.created_at).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' }) : ''}
+                            {inspectionTime(r) ? new Date(inspectionTime(r)).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' }) : ''}
                           </div>
                         </div>
                       </div>
@@ -794,7 +807,6 @@ export default function FrequentCheckPage() {
           defects={defects}
           goods={goods}
           workerDirectory={workerDirectory}
-          attendanceByWorker={attendanceByWorker}
           onClose={() => setModalWorker(null)}
         />
       ) : null}

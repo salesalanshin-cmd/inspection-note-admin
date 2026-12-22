@@ -380,7 +380,7 @@ export default function DailyPerformancePage() {
   const [date, setDate] = useState(() => toPreviousWeekday(startOfDay(new Date())));
   const attendanceDay = formatISODate(date);
   const attendanceByWorker = useAttendanceDailyMap(attendanceDay, attendanceDay, {
-    enabled: !loading,
+    enabled: !loading && activeTab === 'today', inspection: true,
   });
   const [includeHolidays, setIncludeHolidays] = useState(false);
   const [processFilter, setProcessFilter] = useState(DEFAULT_PROCESS_FILTER);
@@ -436,9 +436,10 @@ export default function DailyPerformancePage() {
         docs,
         workerDirectory,
         date,
-        processFilter
+        processFilter,
+        attendanceByWorker
       ),
-    [defects, goods, fives, docs, workerDirectory, date, processFilter]
+    [defects, goods, fives, docs, workerDirectory, date, processFilter, attendanceByWorker]
   );
 
   const frequentEligibleNames = useMemo(
@@ -458,9 +459,10 @@ export default function DailyPerformancePage() {
         date,
         excludedNames,
         workerDirectory,
-        processFilter
+        processFilter,
+        attendanceByWorker
       ),
-    [defects, goods, fives, date, excludedNames, workerDirectory, processFilter]
+    [defects, goods, fives, date, excludedNames, workerDirectory, processFilter, attendanceByWorker]
   );
 
   const complianceByWorker = useMemo(

@@ -12,6 +12,7 @@ import {
   getExcludedWorkerNames,
   groupComplianceByShift,
 } from '../../lib/analytics';
+import { PROCESS_FILTER_ALL } from '../../lib/constants';
 import { formatISODate, startOfLocalDay as startOfDay } from '../../lib/dateRange';
 import { useAttendanceDailyMap } from '../../lib/attendance/useAttendanceDailyMap';
 import PageHeader from '../../components/PageHeader';
@@ -52,6 +53,7 @@ function ShiftBadge({ shift, shiftSource }) {
       >
         {isDay ? '주간' : '야간'}
       </span>
+      {shiftSource === 'attendance' ? <span className="text-xs text-muted">근태</span> : null}
       {shiftSource === 'manual' ? (
         <span className="text-xs text-muted" title="작업자 관리에서 고정 설정됨">
           🔒
@@ -84,19 +86,9 @@ export default function InspectionHistoryPage() {
   const { loading, error, truncated, defects, goods, fives, workerDirectory, onItemSaved } = useReports({ syncPhotoItems: true });
   const [date, setDate] = useState(() => startOfDay(new Date()));
   const [modalWorker, setModalWorker] = useState(null);
-  const attendanceRange = useMemo(() => {
-    let start = formatISODate(date);
-    let end = start;
-    for (const row of [...(defects || []), ...(goods || [])]) {
-      if (!row?.created_at) continue;
-      const key = formatISODate(row.created_at);
-      if (key < start) start = key;
-      if (key > end) end = key;
-    }
-    return { start, end };
-  }, [date, defects, goods]);
-  const attendanceByWorker = useAttendanceDailyMap(attendanceRange.start, attendanceRange.end, {
-    enabled: !loading,
+  const attendanceDay = formatISODate(date);
+  const attendanceByWorker = useAttendanceDailyMap(attendanceDay, attendanceDay, {
+    enabled: !loading, inspection: true,
   });
 
   const excludedNames = useMemo(
@@ -117,9 +109,11 @@ export default function InspectionHistoryPage() {
         fives,
         date,
         excludedNames,
-        workerDirectory
+        workerDirectory,
+        PROCESS_FILTER_ALL,
+        attendanceByWorker
       ),
-    [defects, goods, fives, date, excludedNames, workerDirectory]
+    [defects, goods, fives, date, excludedNames, workerDirectory, attendanceByWorker]
   );
 
   const groupedCompliance = useMemo(() => groupComplianceByShift(compliance), [compliance]);
@@ -285,7 +279,6 @@ export default function InspectionHistoryPage() {
           defects={defects}
           goods={goods}
           workerDirectory={workerDirectory}
-          attendanceByWorker={attendanceByWorker}
           onClose={() => setModalWorker(null)}
         />
       ) : null}

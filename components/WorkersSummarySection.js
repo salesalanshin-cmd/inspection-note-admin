@@ -1,6 +1,9 @@
 'use client';
 
 import { useMemo, useState } from 'react';
+import { useAttendanceDailyMap } from '../lib/attendance/useAttendanceDailyMap';
+import { formatISODate } from '../lib/dateRange';
+import { addKstDays } from '../lib/kst';
 import {
   buildWorkerStats,
   buildWorkerFrequentSummary,
@@ -159,6 +162,11 @@ export default function WorkersSummarySection({
 }) {
   const [sortKey, setSortKey] = useState('completionRate');
   const [sortDir, setSortDir] = useState('asc');
+  const attendanceByWorker = useAttendanceDailyMap(
+    formatISODate(addKstDays(endDate, 1 - WORKER_SUMMARY_DAYS)),
+    formatISODate(endDate),
+    { inspection: true }
+  );
 
   const excludedNames = useMemo(
     () => getExcludedWorkerNames(workerDirectory),
@@ -180,7 +188,8 @@ export default function WorkersSummarySection({
       endDate,
       WORKER_SUMMARY_DAYS,
       excludedNames,
-      processFilter
+      processFilter,
+      attendanceByWorker
     );
     const fivesMap = buildWorkerFivesSummary(
       fives,
@@ -198,7 +207,8 @@ export default function WorkersSummarySection({
       workerDirectory,
       endDate,
       excludedNames,
-      processFilter
+      processFilter,
+      attendanceByWorker
     );
 
     const directoryByName = new Map(
@@ -239,7 +249,7 @@ export default function WorkersSummarySection({
           todayFivesDone: daily.fivesDone,
         };
       });
-  }, [defects, goods, fives, workerDirectory, excludedNames, endDate, processFilter]);
+  }, [defects, goods, fives, workerDirectory, excludedNames, endDate, processFilter, attendanceByWorker]);
 
   const workers = useMemo(() => {
     const sorted = sortRows(workerRows, sortKey, sortDir, getWorkerSortValue);

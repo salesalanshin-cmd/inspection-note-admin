@@ -440,3 +440,53 @@ describe('pending range label', () => {
     ]);
   });
 });
+
+// 자주검사와 근태 출퇴근 신호는 같은 사진 묶음이 아니다.
+describe('자주검사 근무조 및 촬영일 일치', () => {
+  const name = '검사자';
+  const date = '2026-12-08';
+  const day = new Date(date + 'T12:00:00+09:00');
+  const worker = { worker_name: name, default_shift: null, process: '주조' };
+  const at = (time, d = date) => d + 'T' + time + ':00+09:00';
+  const shot = (time, d = date) => ({ worker_name: name, created_at: at(time, d) });
+  const presence = { worker_name: name, shift: 'day', work_date: date, judgment: 'present' };
+  function check(goods, fives, expected, attendanceRows = [presence], defects = []) {
+    const input = { worker, month: '2026-12', today: date, attendanceRows, goods, fives, defects };
+    const monthly = buildAttendanceCard(input);
+    const calendar = monthly.inspection.days.find(d => d.date === date);
+    const assignments = new Map([[name, attendanceRows]]);
+    const args = [defects, goods, fives, day, new Set(), [worker], PROCESS_FILTER_ALL, assignments];
+    const [web] = buildFrequentInspectionCompliance(...args);
+    assert.deepEqual([calendar.first, calendar.middle, calendar.last], expected);
+    assert.deepEqual(['초품', '중품', '종품'].map(k => web[k].done), expected);
+    assert.equal(monthly.inspection.fullCompliantDays, Number(expected.every(Boolean)));
+    assert.equal(monthly.summary.presentDays, attendanceRows.length ? 1 : 0);
+    return web;
+  }
+  it('19:55 3정5S와 다음날 07:54 3정5S가 중·종품 사진을 무효화하지 않는다', () => {
+    const photos = ['15:20','15:20','15:20','15:21','18:32','18:32','18:32','18:32'].map(t => shot(t));
+    const fives = [shot('08:03'),shot('19:55'),shot('07:54','2026-12-09')];
+    for (const attendance of [[], [presence]]) {
+      const result = check(photos, fives, [false, true, true], attendance);
+      assert.equal(result.shift, 'day');
+      check([shot('09:59'),shot('13:39'),shot('18:39')], fives, [true,true,true], attendance);
+    }
+  });
+  it('19시대 양품 종품과 20시 직후 유예 사진이 주간 검사를 유지한다', () => {
+    check([shot('08:41'),shot('13:31'),shot('19:47'),shot('20:03')], [], [true,true,true], []);
+    check([shot('19:10')], [], [false,false,true], []);
+    check([], [shot('08:30'),shot('14:20'),shot('19:50')], [false,false,false]);
+  });
+  it('미확정 주간 근태와 새벽 검사 충돌 시 야간 기록을 지키고 확정 근태는 존중한다', () => {
+    const shots = [shot('20:05'), shot('02:30','2026-12-09'), shot('07:57','2026-12-09')];
+    const result = check(shots, [shot('08:10')], [true,true,true],
+      [presence, { ...presence, work_date: '2026-12-09', judgment: 'unconfirmed' }]);
+    assert.equal(result.shift, 'night');
+    check(shots, [], [false,false,true], [{...presence, reviewed:true}]);
+  });
+  it('실제 촬영 시각을 우선하고 다른 작업자·삭제된 기록은 제외한다', () => {
+    const good = [{ ...shot('09:30'), is_deleted:true },{...shot('09:35'),worker_name:'타인'}];
+    const late = { ...shot('09:00','2026-12-09'), captured_at: at('15:20') };
+    check(good, [shot('19:55')], [false,true,false], [presence], [late]);
+  });
+});

@@ -10,6 +10,8 @@ import {
   ResponsiveContainer,
 } from 'recharts';
 import { useMemo, useState } from 'react';
+import { useAttendanceDailyMap } from '../../lib/attendance/useAttendanceDailyMap';
+import { getRecentDaysRange } from '../../lib/dateRange';
 import { useReports } from '../../lib/useReports';
 import {
   buildWorkerStats,
@@ -94,6 +96,8 @@ function ShiftResult({ item }) {
 export default function DashboardPage() {
   const { loading, error, truncated, defects, goods, fives, workerDirectory } = useReports();
   const [processFilter, setProcessFilter] = useState(DEFAULT_PROCESS_FILTER);
+  const { start, end } = getRecentDaysRange(7);
+  const attendanceByWorker = useAttendanceDailyMap(start, end, { enabled: !loading, inspection: true });
 
   const excludedNames = useMemo(
     () => getExcludedWorkerNames(workerDirectory),
@@ -156,9 +160,10 @@ export default function DashboardPage() {
         workerDirectory,
         new Date(),
         filteredFives,
-        processFilter
+        processFilter,
+        attendanceByWorker
       ),
-    [filteredDefects, filteredGoods, filteredFives, workerDirectory, processFilter]
+    [filteredDefects, filteredGoods, filteredFives, workerDirectory, processFilter, attendanceByWorker]
   );
 
   const overdueMissingWorkers = useMemo(() => {
@@ -183,9 +188,10 @@ export default function DashboardPage() {
         filteredFives,
         workerDirectory,
         new Date(),
-        processFilter
+        processFilter,
+        attendanceByWorker
       ),
-    [filteredDefects, filteredGoods, filteredFives, workerDirectory, processFilter]
+    [filteredDefects, filteredGoods, filteredFives, workerDirectory, processFilter, attendanceByWorker]
   );
 
   const overdueCount = workerStats.filter((w) => w.needsAlert).length;

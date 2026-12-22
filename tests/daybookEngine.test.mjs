@@ -236,3 +236,36 @@ test('Supabase는 전부 회사 조건을 적용한 조회만, 부분 장애 시
   assert.equal(result.days[0].metrics[0].value, null);
   assert.equal(result.days[0].metrics[2].value, 1);
 });
+
+test('월현황과 일일 실적, 타임라인은 퇴근 5S와 무관하게 해당 근무일의 중품·종품을 집계한다', () => {
+  const data = sample({
+    worker_directory: [worker('me','주조',{ default_shift:null })],
+    attendance_daily:[{worker_name:'me', work_date: date, shift:'day', judgment:'present'}],
+    good_reports:[row('p','15:20'),row('q','18:32')],
+    fives_reports:[row('5s','19:55')],
+  });
+  const d = day(data);
+  assert.deepEqual(d.events.filter(e=>e.kind==='self').map(e=>e.title), ['자주검사 · 중품','자주검사 · 종품']);
+  assert.equal(d.metrics.find(m=>m.key==='self').value,2);
+  assert.equal(d.dailyPerformance.frequentCheck.detail,'초품');
+  assert.equal(d.dots.self,false);
+  data.good_reports.push(row('r','09:45'));
+  const complete=day(data);
+  assert.equal(complete.dots.self,true);
+  assert.equal(complete.dailyPerformance.frequentCheck.status,'ok');
+});
+test('월말 야간 검사 사진이 다음날에 전송되어도 일일 실적·사진과 함께 근무 시작일에 한 번만 집계한다', () => {
+  const start = '2026-11-30', end = '2026-12-01';
+  const data = sample({
+    worker_directory:[worker('me','주조',{default_shift:null})],
+    attendance_daily:[start,end].map(work_date=>({worker_name:'me',work_date,shift:'day',judgment:'present'})),
+    good_reports:['22:00','03:26','07:55'].map((time,i)=>row(i,'13:00',{created_at:at('13:00',end),
+      captured_at:at(time,i?end:start)})),
+  });
+  const [first,second]=buildDays(data,{name:'me',view:'range',start,end}).days;
+  assert.equal(first.dots.self,true);
+  assert.equal(first.dailyPerformance.frequentCheck.status,'ok');
+  assert.equal(second.dailyPerformance,null);
+  const detail=day(data,{name:'me',view:'day',start,end:start});
+  assert.deepEqual(detail.events.map(e=>e.title),['자주검사 · 초품','자주검사 · 중품','자주검사 · 종품']);
+});
