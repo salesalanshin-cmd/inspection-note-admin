@@ -667,7 +667,7 @@ export default function DailyPerformancePage() {
           {tabBar}
           {process.env.NEXT_PUBLIC_COMPANY_CODE === 'dkmetal' && (
             <Link className="rounded-lg border border-border bg-surface px-3 py-2 text-sm font-medium text-accent"
-              href="/daybook">작업자 기록·비가동 보기</Link>
+              href="/daybook">작업자 기록·비가동/부수작업 보기</Link>
           )}
         </div>
 

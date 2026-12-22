@@ -4,8 +4,8 @@ import { useEffect, useState } from 'react';
 import { formatKstISODate, toKstDate } from '../../lib/kst';
 
 export const labels = {
-  production: '생산 실적', defects: '불량 검출률', self: '자주검사', activity: '기록 건수',
-  ai: 'AI 일치율', checks: '설비점검·3정5S',
+  production: '생산 실적', defects: '불량 검출', self: '검사', activity: '기록 활용도',
+  checks: '3정5S', ai: 'AI 일치율',
 };
 export const field = 'min-h-10 min-w-0 rounded-lg border border-border bg-surface px-3 py-2 text-sm text-text disabled:bg-surface2 disabled:text-muted';
 export const button = 'inline-flex min-h-10 items-center justify-center gap-1.5 rounded-lg border border-border bg-surface px-3 py-2 text-sm font-semibold text-text transition-colors hover:bg-surface2 disabled:cursor-not-allowed disabled:opacity-50';
@@ -29,6 +29,34 @@ export function time(value, date) {
   return prefix + local.slice(11);
 }
 
+async function fetchPart(params,signal) {
+  const response=await fetch('/api/daybook?'+new URLSearchParams({...params,r1:'1'}), {signal,cache:'no-store'});
+  const data=await response.json();
+  if(!response.ok || data.error) throw new Error(data.error || '기록을 불러오지 못했습니다.');
+  return data;
+}
+
+async function fetchReport(search,signal) {
+  const p=Object.fromEntries(new URLSearchParams(search));
+  if(p.view!=='range' || p.name || !p.start || !p.end) return fetchPart(p,signal);
+  const plus=(d,n)=>new Date(Date.parse(d)+86400000*n).toISOString().slice(0,10);
+  const days=[],stops=[],warnings=new Set(),aliases=new Map();
+  let workers=[];
+  for(let start=p.start;start<=p.end;start=plus(start,7)){
+    const end=plus(start,6)<p.end ? plus(start,6):p.end;
+    const part=await fetchPart({...p,start,end},signal);
+    workers=part.workers;
+    days.push(...part.days);
+    stops.push(...(part.reviewQueue?.stops||[]));
+    for(const row of part.reviewQueue?.aliases||[]){
+      const old=aliases.get(row.sourceId);
+      aliases.set(row.sourceId,{...row,count:row.count+(old?.count||0)});
+    }
+    for(const w of part.warnings||[])warnings.add(w);
+  }
+  return {workers,days,warnings:[...warnings],reviewQueue:{stops,aliases:[...aliases.values()]}};
+}
+
 export function useDaybook(params, revision = 0) {
   const search = params ? new URLSearchParams(params).toString() : '';
   const key = search + '/' + revision;
@@ -38,9 +66,7 @@ export function useDaybook(params, revision = 0) {
     const controller = new AbortController();
     async function load() {
       try {
-        const response = await fetch('/api/daybook?' + search, { signal: controller.signal, cache: 'no-store' });
-        const data = await response.json();
-        if (!response.ok || data.error) throw new Error(data.error || '기록을 불러오지 못했습니다.');
+        const data=await fetchReport(search,controller.signal);
         if (!controller.signal.aborted) setState({ key, data });
       } catch (error) {
         if (!controller.signal.aborted) setState({ key, error: error instanceof SyntaxError

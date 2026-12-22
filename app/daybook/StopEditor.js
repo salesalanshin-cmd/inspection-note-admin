@@ -17,7 +17,7 @@ function options(list, code, title) {
 
 export function ChangeHistory({ day, stop, onClose }) {
   const { data, busy, error } = useDaybook({ view: 'history', name: day.name, start: day.date, id: stop.id });
-  return <ModalShell title="비가동 변경 이력" eyebrow={dayLabel(day) + ' · ' + stop.date}
+  return <ModalShell title="비가동/부수작업 변경 이력" eyebrow={dayLabel(day) + ' · ' + stop.date}
     maxWidthClass="md:max-w-xl" zClass="z-[70]" onClose={onClose}>
     <div className="space-y-3 p-5 text-sm">
       <Notice error={error} />
@@ -53,7 +53,7 @@ export default function StopEditor({ day, data, stop, plc, onClose, onReload }) 
   const bind = key => ({
     value: form[key], onChange: event => setForm({ ...form, [key]: event.target.value }),
   });
-  const title = stop ? stop.end ? '비가동 수정' : '비가동 종료·수정' : plc ? 'PLC 후보 등록' : '비가동 추가';
+  const title = stop ? stop.end ? '비가동/부수작업 수정' : '비가동/부수작업 종료·수정' : plc ? 'PLC 구간 코드 지정' : '비가동/부수작업 추가';
   const available = !!(machines.length && codes.length);
   async function submit(e) {
     e.preventDefault();
@@ -65,7 +65,7 @@ export default function StopEditor({ day, data, stop, plc, onClose, onReload }) 
       return;
     }
     const payload = {
-      name: day.name, date, start: begin, end, equipment: form.equipment,
+      r1: true, name: day.name, date, start: begin, end, equipment: form.equipment,
       code: form.code, memo: form.memo, actor: form.actor.trim(),
       ...(stop ? { id: stop.id, version: stop.version } : { requestId: crypto.randomUUID(), plcId: plc?.id }),
     };
@@ -83,7 +83,7 @@ export default function StopEditor({ day, data, stop, plc, onClose, onReload }) 
         return;
       }
       if (!result.record) throw new Error();
-      onReload('비가동 기록을 저장했습니다.');
+      onReload('비가동/부수작업 기록을 저장했습니다.');
     } catch {
       setError('저장 결과를 확인할 수 없습니다. 다시 입력하기 전에 최신 기록을 조회해 주세요.');
       setRecheck(true);
@@ -99,13 +99,13 @@ export default function StopEditor({ day, data, stop, plc, onClose, onReload }) 
         <button type="button" className={button} disabled={busy} onClick={onClose}>취소</button>
         {recheck ? <button type="button" className={primary} onClick={() => onReload('')}>기록 다시 조회</button> :
           <button form="daybook-stop-editor" type="submit" disabled={busy || !available || !form.actor.trim()} className={primary}>
-            {busy ? '저장 중…' : stop ? '변경 저장' : form.end ? '비가동 등록' : '비가동 시작'}
+            {busy ? '저장 중…' : stop ? '변경 저장' : form.end ? '비가동/부수작업 등록' : '비가동/부수작업 시작'}
           </button>}
       </div>
     </div>}>
     <form id="daybook-stop-editor" onSubmit={submit}>
       <fieldset disabled={busy || recheck} className="grid min-w-0 gap-4 p-5 text-sm">
-        {!available && <Notice error="MES 설비 또는 비가동 코드 목록을 불러오지 못했습니다. 잠시 후 다시 조회해 주세요." />}
+        {!available && <Notice error="MES 설비 또는 비가동/부수작업 코드 목록을 불러오지 못했습니다. 잠시 후 다시 조회해 주세요." />}
         <div className="grid min-w-0 gap-3 sm:grid-cols-2">
           <label className="grid min-w-0 gap-1">설비
             <select className={field} required {...bind('equipment')} disabled={!!original}>
@@ -113,18 +113,18 @@ export default function StopEditor({ day, data, stop, plc, onClose, onReload }) 
               {machines.map(m => <option key={m.code} value={m.code}>{m.code} · {m.title}</option>)}
             </select>
           </label>
-          <label className="grid min-w-0 gap-1">비가동 사유
+          <label className="grid min-w-0 gap-1">비가동/부수작업 사유
             <select className={field} required {...bind('code')}>
               <option value="">사유 선택</option>
               {codes.map(c => <option key={c.code} value={c.code}>{c.title} ({c.code})</option>)}
             </select>
           </label>
           <label className="grid min-w-0 gap-1">시작 시각
-            <input type="datetime-local" required className={field} min={date + 'T00:00'}
+            <input type="datetime-local" readOnly={!!plc?.automatic || !!stop?.plcId} required className={field} min={date + 'T00:00'}
               max={formatKstISODate(addKstDays(date, 1)) + 'T11:59'} {...bind('start')} />
           </label>
           <label className="grid min-w-0 gap-1">종료 시각
-            <input type="datetime-local" className={field} required={!!stop?.end} {...bind('end')} />
+            <input type="datetime-local" readOnly={!!plc?.automatic || !!stop?.plcId} className={field} required={!!stop?.end} {...bind('end')} />
           </label>
         </div>
         {!stop?.end && <div className="flex flex-wrap items-center gap-2 text-xs text-muted">

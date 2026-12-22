@@ -1,3 +1,4 @@
+import { reviewR1 } from '../../../lib/daybook/r1Service.js';
 import { NextResponse } from 'next/server';
 import Anthropic from '@anthropic-ai/sdk';
 import { resolveAskAuth } from '../../../lib/askAuth.js';
@@ -37,7 +38,8 @@ async function serve(request, write) {
     if (!companyId || companyId !== auth.companyId) throw new DaybookError(403,'회사 설정을 확인해 주세요.');
     const admin = auth.authMethod === 'session';
     const ctx = { admin, companyId, db:createServiceRoleClient({ noStore:true }) };
-    if (!write) return reply(await readBook(ctx, parameters(new URL(request.url).searchParams, admin)));
+    const query=new URL(request.url).searchParams;
+    if (!write) return reply(await readBook(ctx, {...parameters(query, admin),r1:query.get('r1')==='1'}));
     if (new URL(request.url).searchParams.has('subject')) throw new DaybookError(403, '다른 작업자의 기록은 조회만 할 수 있습니다.');
     if (admin) {
       const protocol = request.headers.get('x-forwarded-proto') || new URL(request.url).protocol.slice(0,-1);
@@ -51,7 +53,8 @@ async function serve(request, write) {
     if (raw.length > 12000) throw new DaybookError();
     let body;
     try { body = JSON.parse(raw); } catch { throw new DaybookError(); }
-    return reply(await saveBook(ctx, stopBody(body, admin), translate));
+    if(body?.action)return reply(await reviewR1(ctx,body,readBook));
+    return reply(await saveBook(ctx, {...stopBody(body, admin),r1:body?.r1===true||query.get('r1')==='1'}, translate));
   } catch (error) {
     if (error instanceof DaybookError) return reply({ error:error.message }, error.status);
     return reply({ error:write ? '저장 결과를 확인할 수 없습니다. 기록을 먼저 조회해 주세요.' : '기록을 불러올 수 없습니다. 잠시 후 다시 조회해 주세요.' }, 503);

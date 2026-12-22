@@ -2,6 +2,10 @@
   "regions": ["hnd1"],
   "crons": [
     {
+      "path": "/api/cron/daybook",
+      "schedule": "0 15 * * *"
+    },
+    {
       "path": "/api/cron/mes-worker-sync",
       "schedule": "*/5 * * * *"
     },

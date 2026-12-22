@@ -5,13 +5,14 @@ import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Download, RefreshCw, Sea
 import PageHeader from '../../components/PageHeader';
 import { addKstDays, formatKstISODate } from '../../lib/kst';
 import { toggleSortKey } from '../../lib/tableSort';
+import Review from './Review';
 import Detail from './Detail';
 import { button, dayLabel, duration, field, formatValue, labels, Notice, primary, shiftName, time, useDaybook, wall } from './ui';
 
 const PAGE_SIZE = 60;
 const columns = [
   ['displayName', '작업자'], ['date', '근무일'], ['process', '공정'], ['shift', '교대'],
-  ...Object.entries(labels), ['minutes', '근무'], ['downtimeMinutes', '비가동'],
+  ...Object.entries(labels), ['minutes', '근무'], ['downtimeMinutes', '비가동/부수작업'], ['utilizationPct','가동률'],
 ];
 const metricIndex = new Map(Object.keys(labels).map((key, index) => [key, index]));
 const collator = new Intl.Collator('ko', { numeric: true });
@@ -42,15 +43,16 @@ async function exportRows(rows, query, warnings) {
       근무일: r.date, 작업자: r.displayName, '작업자 ID': r.name, 공정: r.process, 교대: shiftName(r.shift),
       '출근 (한국시간)': wall(r.clockIn).replace('T', ' '), '퇴근 (한국시간)': wall(r.clockOut).replace('T', ' '),
       근태: r.clockIn || r.clockOut ? (r.estimated ? '추정' : '확인') : '',
-      '근무 (분)': r.minutes, '비가동 (분)': r.downtimeMinutes, 설비: r.equipment.join(', '),
+      '근무 (분)': r.minutes, '비가동/부수작업 (분)': r.downtimeMinutes, '가동률 (%)':r.utilizationPct,'비가동/부수작업 (%)':r.downtimePct,'중복 검토':r.pendingCount, 설비: r.equipment.join(', '),
       ...Object.fromEntries(r.metrics.map(m => [labels[m.key] + ' (' + m.unit + ')', m.value])),
-      설비점검: r.metrics[5].value == null ? '' : r.dots.equipment ? '실시' : '미실시',
-      '3정5S': r.metrics[5].value == null ? '' : r.dots.fives ? '실시' : '미실시',
+      '불량 사진 건수':r.metrics[1].count,'불량 검출률 (%)':r.metrics[1].rate,'생산조건 실시':r.metrics[2].condition,
+      설비점검: r.metrics[2].value == null ? '' : r.dots.equipment ? '실시' : '미실시',
+      '3정5S': r.metrics[4].value == null ? '' : r.dots.fives ? '실시' : '미실시',
     })) },
     { name: '세부 지표', rows: rows.flatMap(r => r.metrics.map(m => ({
       근무일: r.date, 작업자: r.displayName, '작업자 ID': r.name, 공정: r.process, 항목: labels[m.key], 측정값: m.value,
-      단위: m.unit, 내용: m.detail, '최근 4주 같은 요일 중앙값': m.median, '당일 상위 (%)': m.percent,
-      '최근 4주 상위 (%)': m.recentPercent,
+      단위: m.unit, 내용: m.detail, '최근 4주 같은 요일 중앙값': m.median, '월초부터 일평균':m.average, '비교 인원':m.sampleSize,'순위':m.rank,'월초부터 상위 (%)': m.percent,
+      '출근일 수':m.workDays,
     }))) },
   ];
   if (warnings?.length) sheets.push({ name: '조회 주의사항', rows: warnings.map(s => ({ 주의사항: s })) });
@@ -60,7 +62,7 @@ async function exportRows(rows, query, warnings) {
 function DayTable({ rows, sort, onSort, onOpen }) {
   return <div className="max-h-[65vh] overflow-auto">
     <table className="w-full whitespace-nowrap text-right text-sm tabular-nums">
-      <caption className="sr-only">근무일별 작업자 지표와 비가동 시간</caption>
+      <caption className="sr-only">근무일별 작업자 지표와 비가동/부수작업 시간</caption>
       <thead className="sticky top-0 z-20 bg-surface2 text-xs text-muted">
         <tr>{columns.map(([key, title], i) => {
           const active = key === sort.key;
@@ -77,15 +79,18 @@ function DayTable({ rows, sort, onSort, onOpen }) {
           className="group cursor-pointer hover:bg-accentSoft focus-within:bg-accentSoft" onClick={() => onOpen(day)}>
           <th scope="row" className="sticky left-0 z-10 max-w-[16rem] truncate bg-surface pl-4 pr-3 text-left group-hover:bg-accentSoft group-focus-within:bg-accentSoft">
             <button type="button" title={dayLabel(day)} aria-label={dayLabel(day) + ' ' + day.date + ' 상세'}
-              className="min-h-11 font-semibold text-accent hover:underline">{day.displayName || day.name}</button>
+              className="min-h-11 font-semibold text-accent hover:underline">{day.displayName || day.name}{day.pendingCount>0&&<span className="ml-2 text-xs text-warn">검토 {day.pendingCount}</span>}</button>
           </th>
           <td className="px-2 py-2.5 text-left">{day.date}</td>
           <td className="px-2 text-left">{day.process}</td>
           <td className="px-2 text-left text-muted">{shiftName(day.shift)}</td>
           {day.metrics.map(m => <td key={m.key} className={'px-2 ' + (m.value == null ? 'text-slate-400' : 'font-medium')}
-            title={m.detail}>{formatValue(m.value, m.unit)}</td>)}
+            title={m.detail}>{m.key==='defects'&&(m.count>0||m.value!=null)?m.count+'건 · ':''}{formatValue(m.value, m.unit)}
+            {m.rank!=null&&<div className="text-xs text-accent">{m.rank}위 / {m.sampleSize}명</div>}
+          </td>)}
           <td className="px-2" title={time(day.clockIn, day.date) + ' – ' + time(day.clockOut, day.date)}>{duration(day.minutes)}</td>
           <td className={'px-2 ' + (day.downtimeMinutes ? 'font-semibold text-danger' : 'text-muted')}>{duration(day.downtimeMinutes)}</td>
+          <td className="px-2">{formatValue(day.utilizationPct,'%')}</td>
           <td className="pr-3 text-muted"><ChevronRight size={16} aria-hidden /></td>
         </tr>)}
       </tbody>
@@ -147,7 +152,7 @@ export default function DaybookPage() {
   }
   return <>
     <PageHeader eyebrow="일일 실적" title="작업자별 일일 기록"
-      description="작업자를 선택하면 하루의 검사 기록과 비가동 내역을 시간순으로 볼 수 있습니다."
+      description="작업자를 선택하면 하루의 검사 기록과 비가동/부수작업 내역을 시간순으로 볼 수 있습니다."
       actions={<button type="button" className={button} onClick={download} disabled={!rows.length || exporting}>
         <Download size={16} />{exporting ? '엑셀 준비 중' : '엑셀 내보내기'}
       </button>} />
@@ -175,6 +180,8 @@ export default function DaybookPage() {
         <button type="submit" className={primary} disabled={busy}><Search size={16} />조회</button>
       </form>
       <Notice error={message || error} warnings={data?.warnings} />
+      <Review queue={data?.reviewQueue} workers={workers} refresh={()=>setRevision(n=>n+1)} />
+      <p className="text-xs text-muted">순위는 월초부터 각 근무일까지의 출근일 평균입니다. 주말과 MES 휴일은 제외하며 비교 인원이 3명 미만이면 표시하지 않습니다.</p>
       <section className="overflow-hidden rounded-xl border border-border bg-surface shadow-card" aria-busy={busy || false}>
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
           <h2 className="text-sm font-bold">

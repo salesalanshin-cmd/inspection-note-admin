@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { Camera, History, Pencil, Plus, RefreshCw } from 'lucide-react';
+import { Reconcile } from './Review';
 import ModalShell from '../../components/ModalShell';
 import StopEditor, { ChangeHistory } from './StopEditor';
 import { Notice, button, dayLabel, duration, formatValue, labels, primary, shiftName, time, useDaybook } from './ui';
@@ -9,7 +10,7 @@ import { Notice, button, dayLabel, duration, formatValue, labels, primary, shift
 function Report({ day }) {
   const summary = [
     ['출근', time(day.clockIn, day.date)], ['퇴근', time(day.clockOut, day.date)],
-    ['근무시간', duration(day.minutes)], ['확정 비가동', duration(day.downtimeMinutes)],
+    ['근무시간', duration(day.minutes)], ['비가동/부수작업',duration(day.downtimeMinutes)],['가동률',formatValue(day.utilizationPct,'%')],['비가동/부수작업 비율',formatValue(day.downtimePct,'%')],
   ];
   return <>
     <section aria-label="근무 요약" className="rounded-xl border border-border bg-surface px-4 py-3">
@@ -17,7 +18,7 @@ function Report({ day }) {
         {day.process} · {shiftName(day.shift)} {day.estimated && <span className="ml-2 text-xs text-muted">출퇴근 추정</span>}
         {!!day.equipment.length && <span className="ml-3 font-normal text-muted">설비 {day.equipment.join(', ')}</span>}
       </p>
-      <dl className="grid grid-cols-2 gap-y-3 sm:grid-cols-4">
+      <dl className="grid grid-cols-2 gap-y-3 sm:grid-cols-3">
         {summary.map(([label, value], i) => <div key={label}>
           <dt className="text-xs text-muted">{label}</dt>
           <dd className={'mt-0.5 text-lg font-bold tabular-nums ' + (i === 3 && day.downtimeMinutes ? 'text-danger' : '')}>{value}</dd>
@@ -31,17 +32,19 @@ function Report({ day }) {
         <p className="mb-2 flex-1 text-xs text-muted">{m.detail}</p>
         <div className="space-y-0.5 border-t border-border pt-2 text-xs">
           <p>평소 {formatValue(m.median, m.unit)}</p>
-          <p className="text-accent">{m.percent == null ? '당일 —' : '당일 상위 ' + m.percent + '%'} · {m.recentPercent == null ? '4주 —' : '4주 상위 ' + m.recentPercent + '%'}</p>
+          <p>월초부터 일평균 {formatValue(m.average,m.unit)}</p>
+          <p className="text-accent">{m.rank!=null?m.rank+'위 / '+m.sampleSize+'명 · 상위 '+m.percent+'%':m.sampleSize<3?'비교 인원 부족':'순위 없음'}</p>
+          {!!m.top3?.length&&<p className="leading-5 text-muted">{m.top3.map(t=>t.rank+'위 '+t.name).join(' · ')}</p>}
         </div>
       </article>)}
     </section>
     <details className="text-xs leading-relaxed text-muted">
       <summary className="cursor-pointer font-semibold">지표와 비교 기준</summary>
       <div className="mt-2 space-y-1 rounded-lg border border-border bg-surface p-3">
-        <p>평소 수치는 지난 4주 같은 요일에 본인이 같은 공정에서 기록한 값의 중앙값입니다. 동료 비교는 당일과 직전 4주 자료를 사용합니다.</p>
+        <p>평소 수치는 지난 4주 같은 요일에 본인이 같은 공정에서 기록한 값의 중앙값입니다. 동료 비교는 월초부터 조회일까지 주말·MES 휴일을 제외한 출근일의 일평균을 사용합니다.</p>
         <p>생산은 동일 공정·품번을 우선 비교하며, 자료가 부족하면 동일 톤수 설비를 비교합니다. 검사노트의 확인된 수량만 합산합니다. 작업일보에 작업자가 비어 있으면 업로더를 기준으로 계산합니다.</p>
         <p>불량 검출률은 불량 수량을 작업 수량으로 나눈 값입니다. 주조 불량은 설비와 원재료 등의 영향이 있어 참고용으로 표시합니다. 개인 점수에는 반영하지 않습니다.</p>
-        <p>AI 일치율은 재판독이 있는 기록만 계산합니다. 자료가 부족한 값은 — 로 표시합니다. 종료 전 비가동과 PLC 후보는 합계에서 제외합니다.</p>
+        <p>AI 일치율은 재판독이 있는 기록만 계산합니다. 자료가 부족한 값은 — 로 표시합니다. 확인된 10분 이상 PLC 구간은 담당자별로 반영합니다. 미지정 구간은 담당자를 확인한 뒤 반영합니다.</p>
       </div>
     </details>
   </>;
@@ -63,19 +66,23 @@ function StopInfo({ stop, date, show }) {
 function TimelineRow({ event, date, show }) {
   const { downtime, plc } = event;
   const tone = downtime ? 'border border-red-200 bg-dangerSoft' : plc ? 'border border-dashed border-slate-300 bg-slate-50 text-muted' : 'border border-border bg-surface';
-  return <li className={'flex flex-wrap items-start gap-x-3 gap-y-1 rounded-xl p-3 sm:flex-nowrap sm:p-4 ' + tone}>
+  return <li className={'flex flex-wrap items-start gap-x-3 gap-y-1 rounded-xl p-3 sm:p-3 ' + tone}>
     <time className={'w-full shrink-0 text-sm font-bold tabular-nums sm:w-[8.5rem] ' + (downtime ? 'text-danger' : 'text-muted')}>
       {time(event.at, date)}
       {(event.endAt || downtime || plc) && ' – ' + (event.endAt ? time(event.endAt, date) : '진행 중')}
     </time>
-    <div className="min-w-0 flex-1">
+    <div className="min-w-[9rem] flex-1">
       <h4 className={'mb-1 text-sm font-bold ' + (downtime ? 'text-danger' : '')}>{event.title}</h4>
+      {event.endAt&&['downtime','plc'].includes(event.kind)&&<div className="my-2">
+        <div className="mb-1 h-2 overflow-hidden rounded bg-slate-200"><div className="h-2 rounded bg-rose-500" style={{width:Math.min(100,Math.ceil((Date.parse(event.endAt)-Date.parse(event.at))/600000)/72*100)+'%'}}/></div>
+        <small>{duration(Math.round((Date.parse(event.endAt)-Date.parse(event.at))/60000))}</small>
+      </div>}
       {downtime ? <StopInfo stop={downtime} date={date} show={show} /> : <>
         <p className="text-sm text-muted">{event.summary}</p>
         {event.ai && <p className={'mt-1 text-xs font-semibold ' + (event.ai.includes('불일치') ? 'text-warn' : 'text-good')}>{event.ai}</p>}
         {plc && <div className="mt-2 flex flex-wrap items-center gap-2">
-          <span className="text-xs">{plc.equipment} · 합계 제외</span>
-          <button className={button} onClick={() => show({ plc })}><Plus size={15} />후보 등록</button>
+          <span className="text-xs">{plc.equipment} · {plc.pending?'담당자 확인 필요':'자동 집계'}</span>
+          <button className={button} onClick={() => show({ plc })}><Plus size={15} />코드 지정</button>
         </div>}
       </>}
     </div>
@@ -119,7 +126,7 @@ export default function Detail({ selected, onSaved, onClose }) {
         </button>
         <div className="flex gap-2">
           <button className={button} onClick={onClose}>닫기</button>
-          {day && <button className={primary} onClick={() => show({})}><Plus size={16} />비가동 추가</button>}
+          {day && <button className={primary} onClick={() => show({})}><Plus size={16} />비가동/부수작업 추가</button>}
         </div>
       </div>}>
       <div className="space-y-4 bg-bg p-4 sm:p-5">
@@ -129,11 +136,18 @@ export default function Detail({ selected, onSaved, onClose }) {
         {!busy && !error && !day && <p className="p-8 text-center text-muted">조회할 수 있는 작업자 정보가 없습니다.</p>}
         {day && <>
           <Report day={day} />
+          <Reconcile day={day} refresh={refresh} />
           <section className="space-y-3">
             <h3 className="font-bold">시간순 기록 <span className="ml-1 text-sm font-medium text-muted">{day.events.length}건</span></h3>
-            {day.events.length ? <ol className="space-y-2">
-              {day.events.map(event => <TimelineRow key={event.id} event={event} date={day.date} show={show} />)}
-            </ol> : <p className="rounded-xl border border-border bg-surface py-8 text-center text-sm text-muted">이날 저장된 기록이 없습니다.</p>}
+            {day.events.length ? <div className="grid items-start gap-3 sm:grid-cols-[minmax(12rem,2fr)_3fr]">
+              {['비가동/부수작업','시각별 활동'].map((label,i)=>{
+                const rows=day.events.filter(e=>['downtime','plc'].includes(e.kind)===(i===0));
+                return <section key={label} className="min-w-0">
+                  <h4 className="mb-2 text-sm font-semibold text-muted">{label} · {rows.length}건</h4>
+                  <ol className="space-y-2">{rows.map(event=><TimelineRow key={event.id} event={event} date={day.date} show={show} />)}</ol>
+                </section>;
+              })}
+            </div> : <p className="rounded-xl border border-border bg-surface py-8 text-center text-sm text-muted">이날 저장된 기록이 없습니다.</p>}
           </section>
         </>}
       </div>
