@@ -24,6 +24,7 @@ function isPublicPath(pathname) {
   if (path === '/api/push' || path.startsWith('/api/push/')) return true;
   if (path === '/api/defects' || path.startsWith('/api/defects/')) return true;
   if (path === '/api/attendance/card') return true;
+  if (path === '/api/daybook') return true; // Scoped session / selected mobile worker in route.
   if (path === '/api/inspection/readings/ocr') return true; // handler verifies app key or admin session
   if (path === '/api/notices/translations') return true;
 

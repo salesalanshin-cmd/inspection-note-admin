@@ -17,6 +17,9 @@ const DAILY_NAV = [
   { href: '/dashboard', label: '대시보드', code: '01', icon: LayoutDashboard },
   { href: '/dashboard/inspection', label: '생산·불량 현황', code: '19', icon: ChartColumn },
   { href: '/daily-performance', label: '일일 실적 관리', code: '02', icon: CalendarCheck },
+  ...(process.env.NEXT_PUBLIC_COMPANY_CODE === 'dkmetal'
+    ? [{ href: '/daybook', label: '작업자 기록·비가동', code: '24', icon: CalendarCheck }]
+    : []),
   { href: '/frequent-check', label: '자주검사', code: '03', icon: ListChecks },
   { href: '/fives', label: '3정5S', code: '04', icon: Camera },
   { href: '/defects', label: '불량기록', code: '05', icon: TriangleAlert },

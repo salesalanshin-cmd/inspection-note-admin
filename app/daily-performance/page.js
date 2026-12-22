@@ -1,6 +1,7 @@
 'use client';
 
 import { notifyAction } from '../../lib/actionFeedback';
+import Link from 'next/link';
 
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Bell, RefreshCw, X } from 'lucide-react';
@@ -660,7 +661,13 @@ export default function DailyPerformancePage() {
           {dateNav}
         </div>
 
-        <div className="mb-4 mt-4">{tabBar}</div>
+        <div className="my-4 flex flex-wrap items-center justify-between gap-2">
+          {tabBar}
+          {process.env.NEXT_PUBLIC_COMPANY_CODE === 'dkmetal' && (
+            <Link className="rounded-lg border border-border bg-surface px-3 py-2 text-sm font-medium text-accent"
+              href="/daybook">작업자 기록·비가동 보기</Link>
+          )}
+        </div>
 
         {activeTab === 'today' ? (
           <>
