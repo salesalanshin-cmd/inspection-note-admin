@@ -55,9 +55,9 @@ test('signing never returns a raw URL, duplicate paths are signed once', async (
   assert.deepEqual(events.map(e=>e.image),['https://example.test/a',null,'https://example.test/a']);
 });
 
-function context() {
+function context(extraWorkers = []) {
   const tables = {
-    worker_directory:[{worker_name:name},{worker_name:'담당B'},{worker_name:'퇴사',removed:true}],
+    worker_directory:[{worker_name:name},{worker_name:'담당B'},{worker_name:'퇴사',removed:true},...extraWorkers],
     daybook_mes_sync:[{options:{equipment:[{code:'DC1'}],codes:[{code:'R'}]}}],
     daybook_source_events:[{id:1,worker_name:name,at:at('12:00'),kind:'production',equipment_code:'DC1',summary:'999개'}],
     daybook_downtime:[stop],
@@ -112,4 +112,70 @@ test('AI unavailability preserves original memo and an ambiguous failure is neve
   ctx.db.rpc=async()=>{attempts++;return {error:{message:'connection lost'}};};
   await assert.rejects(saveBook(ctx,body,async()=> '수리'),{status:503});
   assert.equal(attempts,1);
+});
+
+const manager = '팀장';
+const hidden = '집계제외관리';
+const roster = [
+  { worker_name:manager, role:'manager', display_name:'관리 담당', process:'주조' },
+  { worker_name:hidden, role:'manager', excluded:true, default_equipment_id:null },
+  { worker_name:'제외검사자', role:'inspector', excluded:true },
+  { worker_name:'퇴사관리', role:'manager', removed:true },
+];
+
+test('a current manager excluded from peer counts still has their own daily, weekly and monthly views',async()=>{
+  const ctx=context(roster);
+  for (const [view, length] of [['day',1],['range',7],['month',31]]) {
+    const r=await readBook(ctx,query({name:hidden,view,end:'2026-01-08'}));
+    assert.equal(r.days.length,length);
+    assert.ok(r.days.every(d=>d.name===hidden && d.metrics.length===6 && d.metrics.every(m=>m.percent==null)));
+    if (view==='month') assert.equal(r.monthly.length,6);
+    assert.equal(r.readOnly,true);
+    assert.deepEqual(r.codes,[]);
+    assert.equal(r.workers,undefined);
+  }
+  await assert.rejects(saveBook(ctx,{...body,name:hidden},async()=>null),{status:404});
+  assert.equal(ctx.calls.length,0);
+  const web=await readBook({...ctx,admin:true},query({view:'range'},true));
+  assert.ok(!web.days.some(d=>d.name===hidden));
+  assert.ok(!web.workers.some(d=>d.name===hidden));
+});
+
+test('manager selector validates the current directory role, preserves worker keys, and hides excluded peers',async()=>{
+  const ctx=context(roster);
+  for (const user of [manager,hidden]) {
+    const data=await readBook(ctx,query({name:user,view:'workers'}));
+    assert.equal(data.manager,true);
+    assert.deepEqual(data.workers.find(w=>w.name===manager),{name:manager,displayName:'관리 담당',process:'주조'});
+    assert.ok(data.workers.every(w=>[manager,user,name,'담당B'].includes(w.name)));
+    assert.ok(data.workers.some(w=>w.name===user));
+    assert.ok(data.workers.some(w=>w.name===name));
+  }
+  await assert.rejects(readBook(ctx,query({name,view:'workers'})),{status:403});
+  for (const user of ['퇴사관리','제외검사자','관리 담당']) {
+    await assert.rejects(readBook(ctx,query({name:user,view:'workers'})),{status:404});
+  }
+});
+
+test('selected single-person report matches web and cannot supply cross-worker edit options',async()=>{
+  const ctx=context(roster);
+  for(const view of ['day','month','range']) {
+    const request={name,view,end:'2026-02-01'};
+    const web=await readBook({...ctx,admin:true},query(request,true));
+    const mobile=await readBook(ctx,query({...request,name:hidden,subject:name}));
+    assert.deepEqual(mobile.days,web.days);
+    if(view==='range') assert.equal(mobile.days.length,31);
+    assert.equal(mobile.readOnly,true);
+    assert.deepEqual(mobile.open,[]);
+    assert.deepEqual(mobile.equipment,[]);
+    assert.equal(mobile.workers,undefined);
+  }
+  await assert.rejects(readBook(ctx,query({name,view:'range',subject:manager,role:'manager'})),{status:403});
+  await assert.rejects(readBook(ctx,query({name:manager,subject:hidden})),{status:404});
+  assert.throws(()=>query({name:manager,view:'history',subject:name}),{status:403});
+  assert.throws(()=>query({name:manager,view:'options',subject:name}),{status:403});
+  assert.throws(()=>query({name:manager,view:'range',subject:name,end:'2026-02-02'}),{status:400});
+  assert.throws(()=>query({name:manager,view:'range',subject:''}),{status:403});
+  assert.throws(()=>stopBody({...body,subject:manager},false),{status:403});
+  assert.equal(ctx.calls.length,0);
 });

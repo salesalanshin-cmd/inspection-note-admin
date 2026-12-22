@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createClient } from '@supabase/supabase-js';
 import { buildDays, historyStart } from '../lib/daybook/engine.js';
 import { loadDays } from '../lib/daybook/sources.js';
+import { buildDailyPerformance } from '../lib/analytics.js';
 
 const date = '2026-12-21';
 const options = { view: 'day', name: 'me', start: date, end: date };
@@ -11,6 +12,25 @@ const at = (time, d = date) => d + 'T' + time + ':00+09:00';
 const worker = (worker_name, process = '검사', extra = {}) => ({ worker_name, process, default_shift: 'day', ...extra });
 const sample = extra => ({ worker_directory: [worker('me')], equipment: [], ...extra });
 const row = (id, time, extra = {}) => ({ id, worker_name: 'me', created_at: at(time), ...extra });
+
+test('관리자 기간 조회의 일일 실적은 웹과 동일한 근무일 경계와 담당 업무를 쓴다', () => {
+  const staff = [worker('me','주조',{ handles_fives:false, handles_documents:true, phone_number:'private' }),worker('other')];
+  const defects = [row('before','07:59'),row('today','08:00'),row('peer','08:01',{ worker_name:'other' }),
+    row('night','07:59',{created_at:at('07:59','2026-12-22')})];
+  const docs = [row('scan','16:30')];
+  const data = sample({ worker_directory:staff, defect_reports:defects, ocr_results:docs });
+  const web = buildDailyPerformance(defects, [], [], docs, staff, new Date(at('12:00'))).find(r => r.worker_name==='me');
+  const range = buildDays(data,{...options,view:'range',end:'2026-12-22'}).days;
+  const { frequentCheck, fives, documents, defectCount, overallStatus } = web;
+  assert.deepEqual(range[0].dailyPerformance,{ frequentCheck, fives, documents, defectCount, overallStatus });
+  assert.equal(defectCount,2);
+  assert.equal(fives.status,'na');
+  assert.equal(documents.status,'ok');
+  assert.equal(range[1].dailyPerformance,null);
+  assert.equal(day(data).dailyPerformance.defectCount,2);
+  assert.doesNotMatch(JSON.stringify(range),/private|other/);
+  assert.equal(buildDays(data,options,['ocr_results']).days[0].dailyPerformance,null);
+});
 const line = (id, qty, extra = {}) => ({
   id, qty, qty_kind: 'work', defect_qty: 0, item_code: 'A', work_date: date,
   process_code: 'IN', uploader_name: 'me', sheet_worker: 'me', ...extra,
