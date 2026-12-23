@@ -24,6 +24,9 @@ const DAILY_NAV = [
   { href: '/fives', label: '3정5S', code: '04', icon: Camera },
   { href: '/defects', label: '불량기록', code: '05', icon: TriangleAlert },
   { href: '/attendance', label: '근태', code: '14', icon: Clock },
+  ...(process.env.NEXT_PUBLIC_COMPANY_CODE === 'dkmetal'
+    ? [{ href: '/incoming-inspections', label: '수입검사대장', code: '25', icon: ClipboardCheck }]
+    : []),
   { href: '/equipment-checks', label: '설비·생산조건 점검', code: '21', icon: Wrench },
   ...(process.env.NEXT_PUBLIC_COMPANY_CODE === 'dkmetal'
     ? [{ href: '/production-review', label: '생산 LOT 점검', code: '22', icon: ListChecks }]
