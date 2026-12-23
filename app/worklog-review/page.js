@@ -435,6 +435,11 @@ export default function WorklogReviewPage() {
                     ))}
                   </div>
                 ) : null}
+                {photo.hasRowDup ? (
+                  <div className="mt-1">
+                    <span className="rounded-full bg-warnSoft px-1.5 py-0.5 text-[10px] font-medium text-warn">행 중복 의심</span>
+                  </div>
+                ) : null}
               </button>
             ))}
             {list && !list.photos.length ? (
@@ -520,18 +525,30 @@ export default function WorklogReviewPage() {
                             <button type="button" className={`${actionClass} ml-1`} disabled={busy} onClick={() => deleteRow(row.id)}>행 삭제</button>
                           </td>
                         </tr>
-                        {row.needsReview && row.reviewReasons?.length ? (
+                        {(row.needsReview && row.reviewReasons?.length) || row.dupKind === 2 || row.excluded ? (
                           <tr className="bg-warnSoft">
                             <td colSpan={12} data-wide="" className="px-2 pb-2 pt-0">
                               <div className="flex flex-wrap gap-1">
-                                {row.reviewReasons.map((reason, index) => (
-                                  <span
-                                    key={`${reason?.code || reason}-${index}`}
-                                    className="rounded-full border border-warn/30 bg-warnSoft px-1.5 py-0.5 text-[10px] font-medium text-warn"
-                                  >
-                                    {reviewReasonLabel(reason)}
+                                {row.needsReview && row.reviewReasons?.length
+                                  ? row.reviewReasons.map((reason, index) => (
+                                    <span
+                                      key={`${reason?.code || reason}-${index}`}
+                                      className="rounded-full border border-warn/30 bg-warnSoft px-1.5 py-0.5 text-[10px] font-medium text-warn"
+                                    >
+                                      {reviewReasonLabel(reason)}
+                                    </span>
+                                  ))
+                                  : null}
+                                {row.dupKind === 2 ? (
+                                  <span className="rounded-full border border-warn/30 bg-warnSoft px-1.5 py-0.5 text-[10px] font-medium text-warn">
+                                    행 중복 의심
                                   </span>
-                                ))}
+                                ) : null}
+                                {row.excluded ? (
+                                  <span className="rounded-full border border-warn/30 bg-warnSoft px-1.5 py-0.5 text-[10px] font-medium text-warn">
+                                    집계 제외: {row.excludedReason || '사유 없음'}
+                                  </span>
+                                ) : null}
                               </div>
                             </td>
                           </tr>

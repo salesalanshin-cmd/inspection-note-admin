@@ -19,6 +19,8 @@ import {
   signatureMultiset,
   SUPERSEDE_WINDOW_MS,
   withinSupersedeWindow,
+  buildRowDupKey,
+  markRowDupCandidates,
 } from '../lib/worklogExtract.js';
 import { aliasMapKey } from '../lib/ocrAlias.js';
 
@@ -300,6 +302,38 @@ describe('saved row', () => {
     assert.deepEqual(result.breakdown, [{ raw_code: 'A90(B)', code: 'A009', qty: 1, grade: 'B' }]);
   });
 
+  it('기본 상한 이상이면 qty_outlier 이고 flag는 제외하지 않는다', () => {
+    const [row] = buildWorklogInserts({
+      parsed: {
+        form_type: 'final_inspection',
+        rows: [{ date: '07-20', item_code: '94500', qty: 12000, confidence: 'high' }],
+      },
+      capturedYmd: '2026-07-24',
+      companyId: 'company-1',
+      ocrResultId: 'ocr-1',
+    });
+    assert.equal(row.needs_review, true);
+    assert.equal(row.excluded, false);
+    assert.equal(row.raw.review_reasons.some((reason) => reason.code === 'qty_outlier'), true);
+  });
+
+  it('품번 exclude 규칙은 excluded와 사유를 남긴다', () => {
+    const limitRules = new Map([['X1', { max: 4000, action: 'exclude' }]]);
+    const [row] = buildWorklogInserts({
+      parsed: {
+        form_type: 'final_inspection',
+        rows: [{ date: '07-20', item_code: 'X1', qty: 5000, confidence: 'high' }],
+      },
+      capturedYmd: '2026-07-24',
+      companyId: 'company-1',
+      ocrResultId: 'ocr-1',
+      limitRules,
+    });
+    assert.equal(row.excluded, true);
+    assert.equal(row.excluded_reason, '수량 이상 ≥4000 (일일 상한 초과)');
+    assert.equal(row.needs_review, true);
+  });
+
   it('별칭 키는 정규화 코드가 아니라 원문 기준이다', () => {
     const aliases = aliasMap([
       { kind: 'code', raw: 'A90', id: 'c1', canonical: 'A009', auto_apply: true },
@@ -311,6 +345,51 @@ describe('saved row', () => {
     ]);
     const unmatched = normalizeDefects([{ raw_code: 'A90', qty: 1 }], { aliases: miss });
     assert.equal(unmatched.breakdown[0].code, null);
+  });
+
+  it('lot·품번·작업일이 있으면 행 중복 키를 만들고 작업자는 넣지 않는다', () => {
+    const key = buildRowDupKey({
+      work_date: '2026-07-20',
+      item_code: '94500',
+      lot_no: 'L1',
+      qty: 10,
+      defect_qty: 2,
+      sheet_worker: '무시',
+      defect_breakdown: [
+        { raw_code: 'A10', code: 'A010', qty: 1 },
+        { raw_code: 'A02', code: 'A002', qty: 1 },
+      ],
+    });
+    assert.equal(key.includes('무시'), false);
+    assert.equal(buildRowDupKey({ work_date: '2026-07-20', item_code: '94500', lot_no: '', qty: 10 }), null);
+  });
+
+  it('다른 사진의 같은 키면 dup_kind=2만 표시하고 needs_review는 올리지 않는다', () => {
+    const inserts = [{
+      work_date: '2026-07-20',
+      item_code: '94500',
+      lot_no: 'L1',
+      qty: 10,
+      defect_qty: 0,
+      defect_breakdown: [],
+      is_duplicate: false,
+      needs_review: false,
+      dup_kind: 0,
+      dup_of: null,
+    }];
+    markRowDupCandidates(inserts, [{
+      id: 'old-1',
+      work_date: '2026-07-20',
+      item_code: '94500',
+      lot_no: 'L1',
+      qty: 10,
+      defect_qty: 0,
+      defect_breakdown: [],
+    }]);
+    assert.equal(inserts[0].dup_kind, 2);
+    assert.equal(inserts[0].dup_of, 'old-1');
+    assert.equal(inserts[0].is_duplicate, false);
+    assert.equal(inserts[0].needs_review, false);
   });
 
   it('수량이 없고 메모도 없거나 날짜가 뒤면 확인이 필요하다', () => {

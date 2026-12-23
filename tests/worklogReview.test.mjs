@@ -185,4 +185,23 @@ describe('worklog review aliases', () => {
     });
     assert.deepEqual(closed, []);
   });
+
+  it('수량이 상한 아래면 qty_outlier 사유가 빠진다', () => {
+    const open = recomputeReviewReasons({
+      itemCode: '94500',
+      itemCodeRaw: '94500',
+      defectBreakdown: [],
+      qty: 12000,
+      limitRules: new Map(),
+    });
+    assert.equal(open.some((reason) => reason.code === 'qty_outlier'), true);
+    const closed = recomputeReviewReasons({
+      itemCode: '94500',
+      itemCodeRaw: '94500',
+      defectBreakdown: [],
+      qty: 100,
+      limitRules: new Map(),
+    });
+    assert.equal(closed.some((reason) => reason.code === 'qty_outlier'), false);
+  });
 });

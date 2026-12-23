@@ -682,3 +682,45 @@ describe('project kpi', () => {
     assert.equal(recent.defectRate, 1 / 50);
   });
 });
+
+describe('excluded worklog rows', () => {
+  const base = {
+    id: 'keep',
+    process_code: 'IN',
+    is_duplicate: false,
+    excluded: false,
+    work_date: '2026-11-07',
+    qty: 20,
+    qty_kind: 'good',
+    defect_qty: 0,
+    defect_breakdown: [],
+    needs_review: false,
+  };
+
+  it('excluded=false 와 필드 없음은 기존과 같이 집계한다', () => {
+    const withoutFlag = { ...base };
+    delete withoutFlag.excluded;
+    const a = buildMergedDailyStats([], [base], { from: '2026-11-07', to: '2026-11-07' });
+    const b = buildMergedDailyStats([], [withoutFlag], { from: '2026-11-07', to: '2026-11-07' });
+    assert.equal(a[0].inspectedQty, 20);
+    assert.equal(b[0].inspectedQty, 20);
+  });
+
+  it('excluded=true 는 빼고 dup_kind=2 는 남긴다', () => {
+    const daily = buildMergedDailyStats([], [
+      base,
+      { ...base, id: 'drop', qty: 50, excluded: true },
+      { ...base, id: 'dup2', qty: 7, dup_kind: 2 },
+    ], { from: '2026-11-07', to: '2026-11-07' });
+    assert.equal(daily[0].inspectedQty, 27);
+    const report = buildInspectionReport({
+      workday: '2026-11-07',
+      ocrRows: [
+        base,
+        { ...base, id: 'drop', qty: 50, excluded: true },
+        { ...base, id: 'dup2', qty: 7, dup_kind: 2 },
+      ],
+    });
+    assert.equal(report.inspectedQty, 27);
+  });
+});
