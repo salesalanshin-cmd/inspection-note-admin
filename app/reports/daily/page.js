@@ -27,8 +27,13 @@ function formatRate(rate) {
 function defectText(parts) {
   return (parts || []).map((part) => {
     const label = part.name && part.name !== part.code ? `${part.code} ${part.name}` : part.code;
-    return `${label} ${formatQty(part.qty)}`;
+    const bMark = part.grade === 'B' || part.bGradeQty ? ' (B급)' : '';
+    return `${label} ${formatQty(part.qty)}${bMark}`;
   }).join(', ');
+}
+
+function bGradeSuffix(count) {
+  return count ? ` B급 ${formatQty(count)}` : '';
 }
 
 function remark(line) {
@@ -250,7 +255,7 @@ export default function DailyWorkReportPage() {
                   {line.startLabel || line.endLabel ? `${line.startLabel || '—'}~${line.endLabel || '—'}` : '—'}
                 </td>
                 <td className="border-b border-border px-3 py-2 text-right tabular-nums">{line.memoOnly ? '' : formatQty(line.qtyGood)}</td>
-                <td className="border-b border-border px-3 py-2 text-right tabular-nums">{line.memoOnly ? '' : formatQty(line.qtyDefect)}</td>
+                <td className="border-b border-border px-3 py-2 text-right tabular-nums">{line.memoOnly ? '' : `${formatQty(line.qtyDefect)}${bGradeSuffix(line.bGradeQty)}`}</td>
                 <td className="border-b border-border px-3 py-2">{defectText(line.defectBreakdown) || ''}</td>
                 <td className="border-b border-border px-3 py-2">
                   <span className="inline-flex items-center gap-2">
@@ -276,14 +281,14 @@ export default function DailyWorkReportPage() {
       <footer id="report-totals" className="mt-4 grid gap-2 rounded-xl border border-border bg-surface px-4 py-3 text-sm sm:grid-cols-3">
         <div>총 검사수량 <span className="font-semibold tabular-nums">{formatQty(report?.inspectedQty || 0)}</span></div>
         <div>총 양품 <span className="font-semibold tabular-nums">{formatQty(report?.qtyGood || 0)}</span></div>
-        <div>총 불량 <span className="font-semibold tabular-nums">{formatQty(report?.defectQty || 0)}</span></div>
+        <div>총 불량 <span className="font-semibold tabular-nums">{formatQty(report?.defectQty || 0)}{bGradeSuffix(report?.bGradeQty)}</span></div>
         <div>불량률 <span className="font-semibold tabular-nums">{formatRate(report?.defectRate)}</span></div>
         <div>검사자 수 <span className="font-semibold tabular-nums">{formatQty(report?.workerCount || 0)}</span></div>
         <div>
           불량유형 상위 3개{' '}
           <span className="font-semibold">
             {(report?.topDefects || []).length
-              ? report.topDefects.map((part) => `${part.name} ${formatQty(part.qty)}`).join(', ')
+              ? report.topDefects.map((part) => `${part.name} ${formatQty(part.qty)}${part.bGradeQty ? ` (B급 ${formatQty(part.bGradeQty)})` : ''}`).join(', ')
               : '—'}
           </span>
         </div>

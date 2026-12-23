@@ -21,6 +21,7 @@ import {
   ocrConfirmMinutes,
   ocrDefectParts,
   ocrQuantities,
+  parseDefectBreakdown,
   paretoFromInspectionLines,
   periodSnapshot,
   photoWorkdayOf,
@@ -276,9 +277,112 @@ describe('ocr inspection source', () => {
       { code: null, raw_code: '긁힘', qty: 1 },
       { code: '', raw_code: '', qty: 3 },
     ]), [
-      { code: 'A01', qty: 2 },
-      { code: '긁힘', qty: 1 },
+      { code: 'A01', qty: 2, grade: null },
+      { code: '긁힘', qty: 1, grade: null },
     ]);
+  });
+
+  it('B급 원소와 과거 (B) 원문은 A001에 합산하고 본합은 유지한다', () => {
+    const stored = ocrDefectParts([
+      { raw_code: 'A001', code: 'A001', qty: 3, grade: 'B' },
+      { raw_code: 'A001', code: 'A001', qty: 2 },
+    ]);
+    assert.deepEqual(stored, [
+      { code: 'A001', qty: 3, grade: 'B' },
+      { code: 'A001', qty: 2, grade: null },
+    ]);
+
+    const historical = ocrDefectParts([
+      { raw_code: 'A001(B)', code: null, qty: 4 },
+      { raw_code: 'A001', code: 'A001', qty: 1 },
+    ]);
+    assert.deepEqual(historical, [
+      { code: 'A001', qty: 4, grade: 'B' },
+      { code: 'A001', qty: 1, grade: null },
+    ]);
+
+    const cleared = ocrDefectParts([
+      { raw_code: 'A001(B)', code: 'A001', qty: 5, grade: null },
+    ]);
+    assert.deepEqual(cleared, [{ code: 'A001', qty: 5, grade: null }]);
+
+    const unknown = ocrDefectParts([{ raw_code: 'A001(A)', code: null, qty: 2 }]);
+    assert.deepEqual(unknown, [{ code: 'A001(A)', qty: 2, grade: null }]);
+
+    const ocrRows = [{
+      id: 'b1',
+      process_code: 'IN',
+      is_duplicate: false,
+      work_date: '2026-11-07',
+      qty: 20,
+      qty_kind: 'good',
+      defect_qty: 10,
+      defect_breakdown: [
+        { raw_code: 'A001', code: 'A001', qty: 3, grade: 'B' },
+        { raw_code: 'A001(B)', code: null, qty: 4 },
+        { raw_code: 'A002', code: 'A002', qty: 3, grade: null },
+      ],
+      needs_review: false,
+    }];
+    const daily = buildMergedDailyStats([], ocrRows, { from: '2026-11-07', to: '2026-11-07' });
+    assert.equal(daily[0].defectQty, 10);
+
+    const pareto = buildMergedPareto([], ocrRows, { from: '2026-11-07', to: '2026-11-07' });
+    assert.deepEqual(pareto.map((row) => [row.code, row.qty, row.bGradeQty]), [
+      ['A001', 7, 7],
+      ['A002', 3, 0],
+    ]);
+
+    const report = buildInspectionReport({ workday: '2026-11-07', ocrRows });
+    assert.equal(report.defectQty, 10);
+    assert.equal(report.bGradeQty, 7);
+    assert.equal(report.topDefects[0].code, 'A001');
+    assert.equal(report.topDefects[0].qty, 7);
+    assert.equal(report.topDefects[0].bGradeQty, 7);
+    assert.equal(report.lines[0].bGradeQty, 7);
+
+    const summary = summarizeInspectionPeriod([{
+      workday: '2026-11-07',
+      inspectedQty: report.inspectedQty,
+      defectQty: report.defectQty,
+      bGradeQty: report.bGradeQty,
+      qtyGood: report.qtyGood,
+      lines: report.lines,
+    }]);
+    assert.equal(summary.defectQty, 10);
+    assert.equal(summary.bGradeQty, 7);
+    const linePareto = paretoFromInspectionLines(summary.lines, 10);
+    assert.equal(linePareto[0].qty, 7);
+    assert.equal(linePareto[0].bGradeQty, 7);
+  });
+
+  it('앱 실적 parseDefectBreakdown은 grade를 읽지 않는다', () => {
+    assert.deepEqual(parseDefectBreakdown([
+      { code: 'A001', qty: 2, grade: 'B' },
+      { code: 'A002', qty: 1 },
+    ]), [
+      { code: 'A001', qty: 2 },
+      { code: 'A002', qty: 1 },
+    ]);
+    const events = [{
+      id: 'f1',
+      event_type: 'finish',
+      occurred_at: at(8, 18),
+      process_code: 'IN',
+      lot_id: 'L1',
+      worker_name: '김철수',
+      qty_good: 8,
+      qty_defect: 2,
+      defect_breakdown: [{ code: 'A001', qty: 2, grade: 'B' }],
+    }];
+    const pareto = buildDefectPareto(events, {
+      from: '2026-11-08',
+      to: '2026-11-08',
+      lotsById: lots,
+    });
+    assert.equal(pareto[0].code, 'A001');
+    assert.equal(pareto[0].qty, 2);
+    assert.equal(pareto[0].bGradeQty, 0);
   });
 
   it('앱 IN 실적이 있는 날은 앱만 쓰고, 없는 날은 OCR을 쓴다', () => {

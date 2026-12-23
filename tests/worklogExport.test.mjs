@@ -51,6 +51,8 @@ describe('worklog export columns', () => {
     assert.equal(original.불량수량3, 3);
     assert.equal(original.불량코드4, '');
     assert.equal(original.불량수량4, '');
+    assert.equal(original.등급1, '');
+    assert.equal(original.등급4, '');
     assert.equal(original.불량코드_기타, '');
     assert.equal(corrected.품번, 'SAVED');
     assert.equal(corrected.불량코드1, 'A010');
@@ -80,7 +82,42 @@ describe('worklog export columns', () => {
     assert.equal(original.불량수량1, '');
     assert.equal(original.불량코드5, '');
     assert.equal(original.불량수량5, '');
+    assert.equal(original.등급1, '');
+    assert.equal(original.등급5, '');
     assert.equal(original.불량코드_기타, '');
+    assert.equal(Object.prototype.hasOwnProperty.call(original, '등급1'), true);
+  });
+
+  it('등급 열은 원본과 정정에서 규칙대로 채운다', () => {
+    const row = sample({
+      defect_breakdown: [
+        { raw_code: 'A001(B)', code: null, qty: 1 },
+        { raw_code: 'A002', code: 'A002', qty: 2, grade: 'B' },
+        { raw_code: 'A003(A)', code: null, qty: 3 },
+        { raw_code: 'A004(B)', code: 'A004', qty: 4, grade: 'B' },
+        { raw_code: 'A005', code: 'A005', qty: 5 },
+        { raw_code: 'A006(B)', code: 'A006', qty: 6, grade: 'B' },
+      ],
+    });
+    const original = buildOriginalExportRow(row);
+    const corrected = buildCorrectedExportRow(row);
+    assert.equal(original.등급1, 'B');
+    assert.equal(original.등급2, 'B');
+    assert.equal(original.등급3, '');
+    assert.equal(corrected.등급1, '');
+    assert.equal(corrected.등급2, 'B');
+    assert.equal(corrected.등급3, '');
+    assert.equal(original.불량코드_기타, 'A006(B):6:B');
+    assert.equal(corrected.불량코드_기타, 'A006:6:B');
+
+    const cleared = sample({
+      defect_breakdown: [{ raw_code: 'A001(B)', code: 'A001', qty: 2, grade: null }],
+    });
+    assert.equal(buildOriginalExportRow(cleared).등급1, '');
+    assert.equal(buildCorrectedExportRow(cleared).등급1, '');
+    const keys = Object.keys(original);
+    assert.equal(keys.indexOf('등급1'), keys.indexOf('불량수량1') + 1);
+    assert.equal(keys.indexOf('불량코드_기타'), keys.indexOf('등급5') + 1);
   });
 
   it('code가 null이면 정정 시트 코드를 비우고 미확정 개수를 센다', () => {
@@ -112,5 +149,6 @@ describe('worklog export columns', () => {
     const sheets = buildWorklogExportSheets([]);
     assert.deepEqual(Object.keys(sheets.original[0]), Object.keys(sheets.corrected[0]));
     assert.equal(Object.keys(sheets.original[0]).at(-1), '원문없음');
+    assert.equal(Object.prototype.hasOwnProperty.call(sheets.original[0], '등급5'), true);
   });
 });

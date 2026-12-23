@@ -9,6 +9,8 @@ import {
   buildWorklogInserts,
   docTypeForForm,
   matchDefectCode,
+  normalizeDefects,
+  splitGradeSuffix,
   matchRatio,
   needsReviewForRow,
   planWorklogDedup,
@@ -51,6 +53,40 @@ describe('matchDefectCode', () => {
     assert.equal(DEFECT_CODE_DEFINITIONS.some((item) => item.code === 'A014'), false);
     assert.doesNotMatch(formatDefectCodeList('없음'), /A014/);
     assert.doesNotMatch(formatDefectCodeList('주조'), /A014/);
+  });
+});
+
+describe('splitGradeSuffix', () => {
+  it('B 접미만 떼고 그 밖의 괄호는 원문을 유지한다', () => {
+    assert.deepEqual(splitGradeSuffix('A001(B)'), { base: 'A001', grade: 'B' });
+    assert.deepEqual(splitGradeSuffix('A001 ( b )'), { base: 'A001', grade: 'B' });
+    assert.deepEqual(splitGradeSuffix('A001(A)'), { base: 'A001(A)', grade: null });
+    assert.deepEqual(splitGradeSuffix('A001'), { base: 'A001', grade: null });
+  });
+});
+
+describe('normalizeDefects grade', () => {
+  it('끝의 (B)를 등급으로 나누고 원문과 합계는 유지한다', () => {
+    for (const raw of ['A001(B)', 'A001 (B)', 'A001( b )']) {
+      const result = normalizeDefects([{ raw_code: raw, qty: 4 }]);
+      assert.deepEqual(result.breakdown, [{ raw_code: raw, code: 'A001', qty: 4, grade: 'B' }]);
+      assert.equal(result.defectQty, 4);
+    }
+  });
+
+  it('B가 아닌 괄호 접미는 매칭하지 않고 grade 키를 넣지 않는다', () => {
+    const rejected = normalizeDefects([{ raw_code: 'A001(A)', qty: 3 }]);
+    assert.deepEqual(rejected.breakdown, [{ raw_code: 'A001(A)', code: null, qty: 3 }]);
+    assert.equal(Object.prototype.hasOwnProperty.call(rejected.breakdown[0], 'grade'), false);
+    assert.equal(rejected.defectQty, 3);
+
+    const plain = normalizeDefects([{ raw_code: 'A001', qty: 2 }, { raw_code: 'A002', qty: 5 }]);
+    assert.deepEqual(plain.breakdown, [
+      { raw_code: 'A001', code: 'A001', qty: 2 },
+      { raw_code: 'A002', code: 'A002', qty: 5 },
+    ]);
+    assert.equal(plain.breakdown.every((item) => !Object.prototype.hasOwnProperty.call(item, 'grade')), true);
+    assert.equal(plain.defectQty, 7);
   });
 });
 

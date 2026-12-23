@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import WorklogPhotoViewer from '../../components/WorklogPhotoViewer';
 import records from '../../components/RecordTable.module.css';
 import { exportDateStamp, exportWorkbook } from '../../lib/exportExcel';
+import { defectGradeBChecked } from '../../lib/worklogExtract';
 
 const FORM_LABEL = {
   final_inspection: '최종검사',
@@ -55,6 +56,7 @@ function valuesFromRow(row) {
     defectBreakdown: (row.defectBreakdown || []).map((item) => ({
       raw_code: item.raw_code || item.code || '',
       qty: item.qty == null ? '' : String(item.qty),
+      gradeB: defectGradeBChecked(item),
     })),
   };
 }
@@ -68,6 +70,7 @@ function payloadFromValues(values) {
       .map((item) => ({
         raw_code: item.raw_code,
         qty: item.qty === '' ? null : Number(item.qty),
+        grade: item.gradeB ? 'B' : null,
       })),
   };
 }
@@ -575,12 +578,24 @@ function DefectFields({ items, onChange }) {
               onChange(next);
             }}
           />
+          <label className="flex items-center gap-1 whitespace-nowrap text-xs text-muted">
+            <input
+              type="checkbox"
+              checked={item.gradeB === true}
+              onChange={(event) => {
+                const next = list.slice();
+                next[index] = { ...item, gradeB: event.target.checked };
+                onChange(next);
+              }}
+            />
+            B급
+          </label>
         </div>
       ))}
       <button
         type="button"
         className="min-h-10 text-sm font-medium text-accent"
-        onClick={() => onChange([...list, { raw_code: '', qty: '' }])}
+        onClick={() => onChange([...list, { raw_code: '', qty: '', gradeB: false }])}
       >
         + 불량
       </button>

@@ -5,10 +5,12 @@ import {
   CORRECTION_ADDED,
   CORRECTION_DELETED,
   diffReviewFields,
+  normalizeDefectInput,
   isReviewQueueRow,
   qtyAccuracy,
   summarizeReviewCorrections,
 } from '../lib/worklogReview.js';
+import { defectGradeBChecked } from '../lib/worklogExtract.js';
 
 describe('worklog review diff', () => {
   const before = {
@@ -82,5 +84,52 @@ describe('reviewed extract skip', () => {
     assert.equal(isReviewQueueRow({ needs_review: true, is_duplicate: false }), true);
     assert.equal(isReviewQueueRow({ needs_review: true, is_duplicate: true }), false);
     assert.equal(isReviewQueueRow({ needs_review: false, is_duplicate: false }), false);
+  });
+});
+
+describe('worklog review grade', () => {
+  it('저장하면 grade B를 유지하고 원문에서 다시 읽는다', () => {
+    const kept = normalizeDefectInput([{ raw_code: 'A001(B)', qty: 2, grade: 'B' }]);
+    assert.deepEqual(kept.breakdown, [{ raw_code: 'A001(B)', code: 'A001', qty: 2, grade: 'B' }]);
+    const parsed = normalizeDefectInput([{ raw_code: 'A001 (B)', qty: 2 }]);
+    assert.equal(parsed.breakdown[0].grade, 'B');
+    assert.equal(parsed.breakdown[0].code, 'A001');
+  });
+
+  it('B급을 끄면 grade:null을 남기고 허용되지 않은 grade는 무시한다', () => {
+    const cleared = normalizeDefectInput([{ raw_code: 'A001(B)', qty: 2, grade: null }]);
+    assert.deepEqual(cleared.breakdown, [{ raw_code: 'A001(B)', code: 'A001', qty: 2, grade: null }]);
+    const ignored = normalizeDefectInput([{ raw_code: 'A001', qty: 1, grade: 'A' }]);
+    assert.equal(ignored.breakdown[0].grade, null);
+  });
+
+  it('저장 후 재조회하면 체크 해제가 유지된다', () => {
+    const saved = normalizeDefectInput([{ raw_code: 'A001(B)', qty: 2, grade: null }]);
+    assert.equal(saved.breakdown[0].grade, null);
+    assert.equal(defectGradeBChecked(saved.breakdown[0]), false);
+    assert.equal(defectGradeBChecked({ raw_code: 'A001(B)', code: null, qty: 2 }), true);
+    assert.equal(defectGradeBChecked({ raw_code: 'A001(B)', code: 'A001', qty: 2, grade: 'B' }), true);
+  });
+
+  it('grade만 바뀌어도 corrections에 남긴다', () => {
+    const before = {
+      work_date: '2026-09-08',
+      item_code: '94500',
+      lot_no: null,
+      start_time: null,
+      end_time: null,
+      qty: 10,
+      task_note: null,
+      process_code: 'IN',
+      defect_breakdown: [{ raw_code: 'A001(B)', code: 'A001', qty: 2, grade: 'B' }],
+    };
+    const after = {
+      ...before,
+      defect_breakdown: [{ raw_code: 'A001(B)', code: 'A001', qty: 2, grade: null }],
+    };
+    const changes = diffReviewFields(before, after);
+    assert.deepEqual(changes.map((change) => change.field), ['defect_breakdown']);
+    assert.equal(changes[0].before[0].grade, 'B');
+    assert.equal(changes[0].after[0].grade, null);
   });
 });
