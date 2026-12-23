@@ -4,6 +4,7 @@ import useFilteredQueryFeedback from '../../hooks/useFilteredQueryFeedback';
 
 import { notifyAction } from '../../lib/actionFeedback';
 
+import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import WorklogPhotoViewer from '../../components/WorklogPhotoViewer';
 import records from '../../components/RecordTable.module.css';
@@ -363,8 +364,11 @@ export default function WorklogReviewPage() {
         <div className="text-xs font-medium text-accent">작업일보</div>
         <div className="mt-1 flex flex-wrap items-end justify-between gap-3">
           <h1 className="text-2xl font-semibold text-text">작업일보 검토</h1>
-          <div className="text-sm font-medium text-text">
-            검토 남은 행 {list?.summary?.remainingRows ?? '—'}개 / 사진 {list?.summary?.photoCount ?? '—'}장
+          <div className="flex flex-wrap items-center gap-3">
+            <Link href="/worklog-review/alias" className={actionClass}>정정 사전·상한</Link>
+            <div className="text-sm font-medium text-text">
+              검토 남은 행 {list?.summary?.remainingRows ?? '—'}개 / 사진 {list?.summary?.photoCount ?? '—'}장
+            </div>
           </div>
         </div>
         <div className="mt-3 grid grid-cols-2 gap-3 sm:flex sm:flex-wrap sm:items-end">
