@@ -122,6 +122,8 @@ export default function WorklogReviewPage() {
   const [importResult, setImportResult] = useState(null);
   const [importError, setImportError] = useState(null);
   const [importing, setImporting] = useState(false);
+  const [bulkOffers, setBulkOffers] = useState([]);
+  const [bulkBusy, setBulkBusy] = useState(false);
 
   const loadList = useCallback(async () => {
     const params = new URLSearchParams({ scope, form });
@@ -228,6 +230,7 @@ export default function WorklogReviewPage() {
       await loadDetail(selectedId);
       await loadList();
       notifyAction(isNew ? '작업일보 행을 추가했습니다.' : '작업일보 행을 수정했습니다.');
+      if (!isNew) await offerBulkSameRaw(detail?.rows?.find((row) => row.id === id), body.row);
     } catch (err) {
       setDetailError(err.message);
       notifyAction(saved ? '변경을 저장했지만 최신 내용을 조회하지 못했습니다.' : '작업일보 행을 저장하지 못했습니다.', saved ? 'warning' : 'error');
@@ -264,6 +267,76 @@ export default function WorklogReviewPage() {
       notifyAction(saved ? '변경을 저장했지만 최신 내용을 조회하지 못했습니다.' : '작업일보 행을 삭제하지 못했습니다.', saved ? 'warning' : 'error');
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function offerBulkSameRaw(before, after) {
+    if (!before || !after) {
+      setBulkOffers([]);
+      return;
+    }
+    const offers = [];
+    const beforeItem = before.itemCode || '';
+    const afterItem = after.itemCode || '';
+    if (beforeItem !== afterItem && afterItem) {
+      offers.push({
+        kind: 'item',
+        raw: before.raw?.item_code || beforeItem,
+        canonical: afterItem,
+      });
+    }
+    const beforeDefects = before.defectBreakdown || [];
+    const afterDefects = after.defectBreakdown || [];
+    const len = Math.max(beforeDefects.length, afterDefects.length);
+    for (let index = 0; index < len; index += 1) {
+      const prev = beforeDefects[index] || {};
+      const next = afterDefects[index] || {};
+      if ((prev.code || '') === (next.code || '')) continue;
+      if (!next.code) continue;
+      offers.push({
+        kind: 'code',
+        raw: prev.raw_code || next.raw_code || prev.code || '',
+        canonical: next.code,
+      });
+    }
+    const unique = [];
+    for (const offer of offers) {
+      if (!offer.raw || unique.some((item) => item.kind === offer.kind && item.raw === offer.raw && item.canonical === offer.canonical)) continue;
+      try {
+        const response = await fetch('/api/worklog-review/bulk-same-raw?mode=preview', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(offer),
+        });
+        const body = await response.json();
+        if (response.ok && body.changeRows > 0) unique.push({ ...offer, count: body.changeRows });
+      } catch {
+        // 미리보기 실패는 저장 흐름을 막지 않는다.
+      }
+    }
+    setBulkOffers(unique);
+  }
+
+  async function applyBulkOffer(offer) {
+    if (!window.confirm(`같은 원문 ${offer.count}건에도 적용할까요?`)) return;
+    setBulkBusy(true);
+    setDetailError(null);
+    try {
+      const response = await fetch('/api/worklog-review/bulk-same-raw?mode=apply', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(offer),
+      });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error || '일괄 적용에 실패했습니다.');
+      setNotice(`같은 원문 적용: 성공 ${body.success} / 실패 ${body.failed}`);
+      setBulkOffers((current) => current.filter((item) => item !== offer));
+      await loadList();
+      if (selectedId) await loadDetail(selectedId);
+    } catch (err) {
+      setDetailError(err.message);
+    } finally {
+      setBulkBusy(false);
     }
   }
 
@@ -613,6 +686,21 @@ export default function WorklogReviewPage() {
             <p className="px-3 py-2 text-xs text-muted">Ctrl+Enter = 이 사진 검토 완료 후 다음 사진. 노란 행은 검토가 필요하며, 신뢰도 low인 입력값은 OCR 원문과 비교할 수 있습니다.</p>
             {detailError ? <p className="px-3 pt-2 text-sm text-danger">{detailError}</p> : null}
             {notice ? <p className="px-3 pt-2 text-sm text-good">{notice}</p> : null}
+            {bulkOffers.length ? (
+              <div className="flex flex-wrap gap-2 px-3 pt-2">
+                {bulkOffers.map((offer) => (
+                  <button
+                    key={`${offer.kind}-${offer.raw}-${offer.canonical}`}
+                    type="button"
+                    className={actionClass}
+                    disabled={bulkBusy}
+                    onClick={() => applyBulkOffer(offer)}
+                  >
+                    같은 원문 {offer.count}건에도 적용
+                  </button>
+                ))}
+              </div>
+            ) : null}
             <div className={`${records.region} min-h-0 flex-1 overflow-auto`}>
               <table aria-label="작업일보 검토 행" className={`${records.table} ${records.editable} w-full border-collapse text-sm`}>
                 <thead className="sticky top-0 bg-surface2 text-left text-muted">

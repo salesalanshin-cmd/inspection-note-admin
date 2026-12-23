@@ -18,6 +18,8 @@ const TABS = [
   { id: 'alias', label: '정정 사전' },
   { id: 'limit', label: '수량 상한' },
   { id: 'import', label: 'CSV 가져오기' },
+  { id: 'reapply', label: '사전 재적용' },
+  { id: 'retro', label: '소급 적용' },
 ];
 
 async function readJson(response) {
@@ -53,6 +55,8 @@ export default function WorklogAliasAdminPage() {
         {tab === 'alias' ? <AliasTab /> : null}
         {tab === 'limit' ? <LimitTab /> : null}
         {tab === 'import' ? <ImportTab /> : null}
+        {tab === 'reapply' ? <ReapplyTab /> : null}
+        {tab === 'retro' ? <RetroTab /> : null}
       </div>
     </div>
   );
@@ -463,6 +467,209 @@ function ImportTab() {
         </div>
       ) : null}
       {result ? <p className="text-sm text-text">신규 {result.inserted}건, 건너뜀 {result.skipped}건</p> : null}
+    </div>
+  );
+}
+
+function ResultLine({ result }) {
+  if (!result) return null;
+  return (
+    <p className="text-sm text-text">
+      성공 {result.success} / 실패 {result.failed}
+      {result.failures?.length ? ` (${result.failures.map((item) => `${item.rowIdShort}: ${item.reason}`).join(', ')})` : ''}
+      {result.batchId ? ` · batchId ${result.batchId}` : ''}
+    </p>
+  );
+}
+
+function ReapplyTab() {
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const [kind, setKind] = useState('both');
+  const [preview, setPreview] = useState(null);
+  const [result, setResult] = useState(null);
+  const [error, setError] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  async function runPreview() {
+    setBusy(true);
+    setError(null);
+    setResult(null);
+    try {
+      const body = await readJson(await fetch('/api/worklog-review/alias/reapply?mode=preview', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ from, to, kind }),
+      }));
+      setPreview(body);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function runApply() {
+    if (!preview) return;
+    if (!window.confirm(`변경 ${preview.changeRows}행을 적용할까요?`)) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const body = await readJson(await fetch('/api/worklog-review/alias/reapply?mode=apply', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ from, to, kind }),
+      }));
+      setResult(body);
+      notifyAction(`사전 재적용: 성공 ${body.success}행 / 실패 ${body.failed}행`);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-end gap-2">
+        <label className="text-xs text-muted">
+          작업일 시작
+          <input className={`${inputClass} mt-1`} type="date" value={from} onChange={(event) => { setFrom(event.target.value); setPreview(null); }} />
+        </label>
+        <label className="text-xs text-muted">
+          작업일 끝
+          <input className={`${inputClass} mt-1`} type="date" value={to} onChange={(event) => { setTo(event.target.value); setPreview(null); }} />
+        </label>
+        <select className={inputClass} value={kind} onChange={(event) => { setKind(event.target.value); setPreview(null); }}>
+          <option value="both">품번·불량코드</option>
+          <option value="item">품번</option>
+          <option value="code">불량코드</option>
+        </select>
+        <button type="button" className={actionClass} disabled={busy} onClick={runPreview}>미리보기</button>
+        <button type="button" className={primaryClass} disabled={!preview || busy} onClick={runApply}>적용</button>
+      </div>
+      {error ? <p className="text-sm text-danger">{error}</p> : null}
+      {preview ? (
+        <div className="space-y-3">
+          <p className="text-sm text-text">변경 행 {preview.changeRows}건</p>
+          <div className="flex flex-wrap gap-2 text-sm">
+            {(preview.aliasTop || []).map((item) => (
+              <span key={item.label} className="rounded-full bg-surface2 px-2 py-1">{item.label} {item.count}</span>
+            ))}
+          </div>
+          <div className="overflow-auto rounded-xl border border-border">
+            <table className="w-full border-collapse text-sm">
+              <thead className="text-left text-muted">
+                <tr>
+                  <th className="px-2 py-2">행 ID</th>
+                  <th className="px-2 py-2">필드</th>
+                  <th className="px-2 py-2">전 → 후</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(preview.samples || []).map((row, index) => (
+                  <tr key={`${row.rowId}-${index}`} className="border-t border-border">
+                    <td className="px-2 py-2">{row.rowIdShort}</td>
+                    <td className="px-2 py-2">{row.field}</td>
+                    <td className="px-2 py-2">{row.before} → {row.after}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : null}
+      <ResultLine result={result} />
+    </div>
+  );
+}
+
+function RetroTab() {
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const [qtyOutlier, setQtyOutlier] = useState(true);
+  const [rowDup, setRowDup] = useState(true);
+  const [preview, setPreview] = useState(null);
+  const [result, setResult] = useState(null);
+  const [error, setError] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  async function runPreview() {
+    setBusy(true);
+    setError(null);
+    setResult(null);
+    try {
+      const body = await readJson(await fetch('/api/worklog-review/retro?mode=preview', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ from, to, qtyOutlier, rowDup }),
+      }));
+      setPreview(body);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function runApply() {
+    if (!preview) return;
+    const excludeNote = preview.excludeCount ? ` / 집계 제외 ${preview.excludeCount}건` : '';
+    if (!window.confirm(`변경 ${preview.changeRows}행을 적용할까요?${excludeNote}`)) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const body = await readJson(await fetch('/api/worklog-review/retro?mode=apply', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ from, to, qtyOutlier, rowDup }),
+      }));
+      setResult(body);
+      notifyAction(`소급 적용: 성공 ${body.success}행 / 실패 ${body.failed}행`);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-end gap-2">
+        <label className="text-xs text-muted">
+          작업일 시작
+          <input className={`${inputClass} mt-1`} type="date" value={from} onChange={(event) => { setFrom(event.target.value); setPreview(null); }} />
+        </label>
+        <label className="text-xs text-muted">
+          작업일 끝
+          <input className={`${inputClass} mt-1`} type="date" value={to} onChange={(event) => { setTo(event.target.value); setPreview(null); }} />
+        </label>
+        <label className="flex items-center gap-1 text-xs text-muted">
+          <input type="checkbox" checked={qtyOutlier} onChange={(event) => { setQtyOutlier(event.target.checked); setPreview(null); }} />
+          수량 이상치
+        </label>
+        <label className="flex items-center gap-1 text-xs text-muted">
+          <input type="checkbox" checked={rowDup} onChange={(event) => { setRowDup(event.target.checked); setPreview(null); }} />
+          행 중복 표시
+        </label>
+        <button type="button" className={actionClass} disabled={busy} onClick={runPreview}>미리보기</button>
+        <button type="button" className={primaryClass} disabled={!preview || busy} onClick={runApply}>적용</button>
+      </div>
+      {error ? <p className="text-sm text-danger">{error}</p> : null}
+      {preview ? (
+        <div className="space-y-2 text-sm text-text">
+          <p>변경 행 {preview.changeRows}건 · 검토 완료로 건너뜀 {preview.reviewedSkipped}건</p>
+          <p>이상치 {preview.outlierCount}건 · 집계 제외 {preview.excludeCount}건</p>
+          <p>행 중복 표시 {preview.dupBefore} → {preview.dupAfter}건 (is_duplicate=false)</p>
+          <p className="font-medium">중복 비교용 건수 {preview.dupCompare73}건</p>
+          <div className="flex flex-wrap gap-2">
+            {(preview.outlierTop || []).map((item) => (
+              <span key={item.itemCode} className="rounded-full bg-surface2 px-2 py-1">{item.itemCode} {item.count}</span>
+            ))}
+          </div>
+        </div>
+      ) : null}
+      <ResultLine result={result} />
     </div>
   );
 }
