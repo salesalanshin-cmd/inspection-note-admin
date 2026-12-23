@@ -17,6 +17,13 @@ const FORM_LABEL = {
   working_report: '작업일보',
 };
 
+const IMPORT_STATUS_LABEL = {
+  skip: '건너뜀',
+  apply: '적용',
+  conflict: '충돌',
+  error: '오류',
+};
+
 const inputClass = 'w-full min-w-0 rounded-lg border border-border bg-surface px-2 py-2 text-base text-text focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20 md:text-sm';
 
 const RAW_KEY = {
@@ -110,6 +117,11 @@ export default function WorklogReviewPage() {
   const [exportTo, setExportTo] = useState('');
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState(null);
+  const [importFile, setImportFile] = useState(null);
+  const [importPreview, setImportPreview] = useState(null);
+  const [importResult, setImportResult] = useState(null);
+  const [importError, setImportError] = useState(null);
+  const [importing, setImporting] = useState(false);
 
   const loadList = useCallback(async () => {
     const params = new URLSearchParams({ scope, form });
@@ -276,6 +288,7 @@ export default function WorklogReviewPage() {
         [
           { name: '원본', rows: body.sheets?.original || [] },
           { name: '정정', rows: body.sheets?.corrected || [] },
+          { name: '사전', rows: body.sheets?.aliases || [] },
         ],
         `worklog_export_${exportDateStamp()}.xlsx`
       );
@@ -284,6 +297,63 @@ export default function WorklogReviewPage() {
       notifyAction('작업일보 원본·정정 엑셀 내보내기에 실패했습니다.', 'error');
     } finally {
       setExporting(false);
+    }
+  }
+
+  async function previewCorrectedImport(file) {
+    setImportError(null);
+    setImportResult(null);
+    setImportPreview(null);
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      setImportError('파일 크기는 5MB 이하여야 합니다.');
+      return;
+    }
+    setImporting(true);
+    try {
+      const form = new FormData();
+      form.append('file', file);
+      const response = await fetch('/api/worklog-review/import?mode=preview', {
+        method: 'POST',
+        body: form,
+      });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error || '미리보기에 실패했습니다.');
+      setImportFile(file);
+      setImportPreview(body);
+    } catch (err) {
+      setImportError(err.message);
+      notifyAction('정정본 미리보기에 실패했습니다.', 'error');
+    } finally {
+      setImporting(false);
+    }
+  }
+
+  async function applyCorrectedImport() {
+    if (!importFile || !importPreview) return;
+    const summary = importPreview.summary || {};
+    const ok = window.confirm(`변경 ${summary.apply || 0}행 / 충돌 ${summary.conflict || 0} / 오류 ${summary.error || 0}`);
+    if (!ok) return;
+    setImporting(true);
+    setImportError(null);
+    try {
+      const form = new FormData();
+      form.append('file', importFile);
+      const response = await fetch('/api/worklog-review/import?mode=apply', {
+        method: 'POST',
+        body: form,
+      });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error || '적용에 실패했습니다.');
+      setImportResult(body);
+      notifyAction(`정정본 적용: 성공 ${body.success}행 / 실패 ${body.failed}행`);
+      await loadList();
+      if (selectedId) await loadDetail(selectedId);
+    } catch (err) {
+      setImportError(err.message);
+      notifyAction('정정본 적용에 실패했습니다.', 'error');
+    } finally {
+      setImporting(false);
     }
   }
 
@@ -407,9 +477,76 @@ export default function WorklogReviewPage() {
           <button type="button" className={`${actionClass} self-end`} disabled={exporting} onClick={downloadRawExport}>
             {exporting ? '내보내는 중...' : '엑셀 내보내기(원본·정정)'}
           </button>
+          <label className={`${actionClass} self-end cursor-pointer`}>
+            {importing ? '처리 중...' : '정정본 올리기'}
+            <input
+              type="file"
+              accept=".xlsx"
+              className="sr-only"
+              disabled={importing}
+              onChange={(event) => {
+                const file = event.target.files?.[0] || null;
+                event.target.value = '';
+                previewCorrectedImport(file);
+              }}
+            />
+          </label>
         </div>
         {listError ? <p className="mt-3 text-sm text-danger">{listError}</p> : null}
         {exportError ? <p className="mt-3 text-sm text-danger">{exportError}</p> : null}
+        {importError ? <p className="mt-3 text-sm text-danger">{importError}</p> : null}
+        {importPreview ? (
+          <div className="mt-3 rounded-xl border border-border bg-surface2 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-sm text-text">
+                건너뜀 {importPreview.summary?.skip ?? 0}
+                {' · '}
+                적용 {importPreview.summary?.apply ?? 0}
+                {' · '}
+                충돌 {importPreview.summary?.conflict ?? 0}
+                {' · '}
+                오류 {importPreview.summary?.error ?? 0}
+              </p>
+              <button type="button" className={primaryClass} disabled={importing || !(importPreview.summary?.apply > 0)} onClick={applyCorrectedImport}>
+                적용
+              </button>
+            </div>
+            {importPreview.ignoredColumns?.length ? (
+              <p className="mt-2 text-xs text-muted">무시된 열: {importPreview.ignoredColumns.join(', ')}</p>
+            ) : null}
+            <div className="mt-2 max-h-64 overflow-auto">
+              <table className="w-full border-collapse text-xs">
+                <thead className="bg-surface text-left text-muted">
+                  <tr>
+                    {['행 ID', '분류', '필드', '현재값 → 새 값', '사유'].map((label) => (
+                      <th key={label} className="whitespace-nowrap px-2 py-1 font-medium">{label}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {(importPreview.rows || []).map((row, index) => (
+                    <tr key={`${row.rowId}-${row.field}-${index}`} className="border-t border-border">
+                      <td className="whitespace-nowrap px-2 py-1">{row.rowIdShort || '—'}</td>
+                      <td className="whitespace-nowrap px-2 py-1">{IMPORT_STATUS_LABEL[row.status] || row.status}</td>
+                      <td className="whitespace-nowrap px-2 py-1">{row.field || '—'}</td>
+                      <td className="px-2 py-1">{row.field ? `${row.current} → ${row.next}` : '—'}</td>
+                      <td className="px-2 py-1">{row.reason || (row.ignoredColumns?.length ? `무시된 열: ${row.ignoredColumns.join(', ')}` : '—')}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : null}
+        {importResult ? (
+          <div className="mt-3 rounded-xl border border-border bg-surface2 p-3 text-sm text-text">
+            <p>성공 {importResult.success} / 실패 {importResult.failed}{importResult.failures?.length ? ` (${importResult.failures.map((item) => `${item.rowIdShort}: ${item.reason}`).join(', ')})` : ''}</p>
+            <p className="mt-1 text-xs text-muted">
+              이 업로드로 바뀐 행 {importResult.changedRows}개
+              {importResult.source ? ` · ${importResult.source}` : ''}
+            </p>
+          </div>
+        ) : null}
       </header>
 
       <div className="grid min-w-0 flex-1 grid-cols-1 content-start lg:min-h-[720px] lg:grid-cols-[minmax(12rem,15rem)_minmax(0,1fr)]">

@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  buildAliasExportRow,
   buildCorrectedExportRow,
   buildOriginalExportRow,
   buildWorklogExportSheets,
+  CORRECTED_EXTRA_COLUMNS,
 } from '../lib/worklogExport.js';
 
 function sample(overrides = {}) {
@@ -149,10 +151,51 @@ describe('worklog export columns', () => {
     assert.equal(corrected.미확정코드수, 2);
   });
 
-  it('행이 없어도 두 시트 머리글이 같다', () => {
+  it('행이 없어도 원본 시트 기존 열 순서를 유지한다', () => {
     const sheets = buildWorklogExportSheets([]);
-    assert.deepEqual(Object.keys(sheets.original[0]), Object.keys(sheets.corrected[0]));
-    assert.equal(Object.keys(sheets.original[0]).at(-1), '원문없음');
+    const originalKeys = Object.keys(sheets.original[0]);
+    const correctedKeys = Object.keys(sheets.corrected[0]);
+    assert.deepEqual(correctedKeys.slice(0, originalKeys.length), originalKeys);
+    assert.equal(originalKeys.at(-1), '원문없음');
     assert.equal(Object.prototype.hasOwnProperty.call(sheets.original[0], '등급5'), true);
+    assert.deepEqual(correctedKeys.slice(originalKeys.length), [...CORRECTED_EXTRA_COLUMNS]);
+    assert.equal(Object.keys(sheets.aliases[0]).includes('종류'), true);
+    assert.equal(Object.keys(sheets.aliases[0]).includes('자동적용 여부'), true);
+  });
+
+  it('정정 시트에 새 열을 뒤에 붙이고 사전 시트를 만든다', () => {
+    const row = sample({
+      item_code_source: 'admin',
+      qty_source: 'input',
+      reviewed_by: 'admin',
+      raw: {
+        item_code: 'OCR-RAW',
+        review_reasons: [{ code: 'qty_outlier', detail: '수량 ≥ 상한' }],
+      },
+    });
+    const sheets = buildWorklogExportSheets([row], {
+      photos: new Map([['ocr-1', { id: 'ocr-1', file_name: 'sheet-a.xlsx', corrections: [
+        { row_id: 'row-1', by: 'admin', field: 'qty' },
+      ] }]]),
+      aliases: [
+        { kind: 'item', raw: 'ITEM-A', canonical: 'D000001', hits: 2, source: 'manual', auto_apply: false },
+        { kind: 'worker', raw: 'WORKER-A', canonical: 'WORKER-B', hits: 1, source: 'manual', auto_apply: false },
+      ],
+    });
+    const originalKeys = Object.keys(buildOriginalExportRow(row));
+    assert.deepEqual(Object.keys(sheets.corrected[0]).slice(0, originalKeys.length), originalKeys);
+    assert.equal(sheets.corrected[0].행ID, 'row-1');
+    assert.equal(sheets.corrected[0].정정자, 'admin');
+    assert.equal(sheets.corrected[0]['품번 출처'], 'admin');
+    assert.equal(sheets.corrected[0]['수량 출처'], 'input');
+    assert.equal(sheets.corrected[0]['확인 필요 사유'], '수량 이상');
+    assert.equal(sheets.corrected[0]['사진 파일명'], 'sheet-a.xlsx');
+    assert.match(sheets.corrected[0].내보내기시점, /SAVED/);
+    assert.equal(sheets.aliases.length, 1);
+    assert.deepEqual(sheets.aliases[0], buildAliasExportRow({
+      kind: 'item', raw: 'ITEM-A', canonical: 'D000001', hits: 2, source: 'manual', auto_apply: false,
+    }));
+    const emptyCorrector = buildCorrectedExportRow(sample({ reviewed_by: null }));
+    assert.equal(emptyCorrector.정정자, '');
   });
 });
