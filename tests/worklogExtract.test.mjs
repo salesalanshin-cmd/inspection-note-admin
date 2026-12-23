@@ -20,6 +20,20 @@ import {
   SUPERSEDE_WINDOW_MS,
   withinSupersedeWindow,
 } from '../lib/worklogExtract.js';
+import { aliasMapKey } from '../lib/ocrAlias.js';
+
+function aliasMap(entries) {
+  const map = new Map();
+  for (const entry of entries) {
+    map.set(aliasMapKey(entry.kind, entry.raw), {
+      id: entry.id,
+      canonical: entry.canonical,
+      auto_apply: entry.auto_apply === true,
+      hits: entry.hits || 0,
+    });
+  }
+  return map;
+}
 
 describe('matchDefectCode', () => {
   it('자릿수가 짧으면 마스터 자리로 맞춘다', () => {
@@ -200,6 +214,103 @@ describe('saved row', () => {
     });
     assert.equal(row.raw.form_evidence, evidence);
     assert.equal(row.raw.item_code, '94500');
+  });
+
+  it('별칭 auto_apply=true 는 코드와 품번에 적용한다', () => {
+    const aliases = aliasMap([
+      { kind: 'code', raw: 'A90', id: 'c1', canonical: 'A009', auto_apply: true },
+      { kind: 'item', raw: '94500', id: 'i1', canonical: 'D070030', auto_apply: true },
+    ]);
+    const [row] = buildWorklogInserts({
+      parsed: {
+        form_type: 'final_inspection',
+        rows: [{
+          date: '07-20',
+          item_code: '94500',
+          qty: 10,
+          confidence: 'high',
+          defects: [{ raw_code: 'A90', qty: 2 }],
+        }],
+      },
+      capturedYmd: '2026-07-24',
+      companyId: 'company-1',
+      ocrResultId: 'ocr-1',
+      aliases,
+    });
+    assert.equal(row.item_code, 'D070030');
+    assert.equal(row.item_code_raw, '94500');
+    assert.equal(row.item_code_source, 'alias');
+    assert.deepEqual(row.defect_breakdown, [{ raw_code: 'A90', code: 'A009', qty: 2 }]);
+    assert.equal(row.qty_source, 'input');
+    assert.equal(row.needs_review, false);
+  });
+
+  it('별칭 auto_apply=false 는 자동 적용하지 않고 후보 사유를 남긴다', () => {
+    const aliases = aliasMap([
+      { kind: 'code', raw: 'A90', id: 'c1', canonical: 'A009', auto_apply: false },
+      { kind: 'item', raw: '94500', id: 'i1', canonical: 'D070030', auto_apply: false },
+    ]);
+    const [row] = buildWorklogInserts({
+      parsed: {
+        form_type: 'final_inspection',
+        rows: [{
+          date: '07-20',
+          item_code: '94500',
+          qty: 10,
+          confidence: 'high',
+          defects: [{ raw_code: 'A90', qty: 2 }],
+        }],
+      },
+      capturedYmd: '2026-07-24',
+      companyId: 'company-1',
+      ocrResultId: 'ocr-1',
+      aliases,
+    });
+    assert.equal(row.item_code, '94500');
+    assert.equal(row.item_code_source, 'ocr');
+    assert.equal(row.defect_breakdown[0].code, null);
+    assert.equal(row.needs_review, true);
+    const codes = row.raw.review_reasons.map((reason) => reason.code);
+    assert.equal(codes.includes('item_suggestion'), true);
+    assert.equal(codes.includes('code_suggestion'), true);
+    assert.equal(codes.includes('code_unmatched'), true);
+  });
+
+  it('정확한 마스터 코드는 별칭을 건너뛴다', () => {
+    const aliases = aliasMap([
+      { kind: 'code', raw: 'A001', id: 'c1', canonical: 'A010', auto_apply: true },
+    ]);
+    const result = normalizeDefects([{ raw_code: 'A001', qty: 1 }], { aliases });
+    assert.equal(result.breakdown[0].code, 'A001');
+  });
+
+  it('A01 과 별칭 A01→A010(auto_apply) 이면 A010이다', () => {
+    const aliases = aliasMap([
+      { kind: 'code', raw: 'A01', id: 'c1', canonical: 'A010', auto_apply: true },
+    ]);
+    const result = normalizeDefects([{ raw_code: 'A01', qty: 1 }], { aliases });
+    assert.equal(result.breakdown[0].code, 'A010');
+  });
+
+  it('(B) 접미와 별칭을 함께 쓴다', () => {
+    const aliases = aliasMap([
+      { kind: 'code', raw: 'A90', id: 'c1', canonical: 'A009', auto_apply: true },
+    ]);
+    const result = normalizeDefects([{ raw_code: 'A90(B)', qty: 1 }], { aliases });
+    assert.deepEqual(result.breakdown, [{ raw_code: 'A90(B)', code: 'A009', qty: 1, grade: 'B' }]);
+  });
+
+  it('별칭 키는 정규화 코드가 아니라 원문 기준이다', () => {
+    const aliases = aliasMap([
+      { kind: 'code', raw: 'A90', id: 'c1', canonical: 'A009', auto_apply: true },
+    ]);
+    const result = normalizeDefects([{ raw_code: 'A90', qty: 1 }], { aliases });
+    assert.equal(result.breakdown[0].code, 'A009');
+    const miss = aliasMap([
+      { kind: 'code', raw: 'A009', id: 'c2', canonical: 'A010', auto_apply: true },
+    ]);
+    const unmatched = normalizeDefects([{ raw_code: 'A90', qty: 1 }], { aliases: miss });
+    assert.equal(unmatched.breakdown[0].code, null);
   });
 
   it('수량이 없고 메모도 없거나 날짜가 뒤면 확인이 필요하다', () => {

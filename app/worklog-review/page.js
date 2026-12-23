@@ -4,11 +4,12 @@ import useFilteredQueryFeedback from '../../hooks/useFilteredQueryFeedback';
 
 import { notifyAction } from '../../lib/actionFeedback';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import WorklogPhotoViewer from '../../components/WorklogPhotoViewer';
 import records from '../../components/RecordTable.module.css';
 import { exportDateStamp, exportWorkbook } from '../../lib/exportExcel';
 import { defectGradeBChecked } from '../../lib/worklogExtract';
+import { reviewReasonLabel } from '../../lib/ocrAlias';
 
 const FORM_LABEL = {
   final_inspection: '최종검사',
@@ -425,6 +426,15 @@ export default function WorklogReviewPage() {
                   {' · '}
                   검토 {photo.needsReviewCount}
                 </div>
+                {photo.needsReviewCount > 0 && photo.reviewReasons?.length ? (
+                  <div className="mt-1 flex flex-wrap gap-1">
+                    {photo.reviewReasons.map((label) => (
+                      <span key={label} className="rounded-full bg-warnSoft px-1.5 py-0.5 text-[10px] font-medium text-warn">
+                        {label}
+                      </span>
+                    ))}
+                  </div>
+                ) : null}
               </button>
             ))}
             {list && !list.photos.length ? (
@@ -471,44 +481,62 @@ export default function WorklogReviewPage() {
                     const values = drafts[row.id] || emptyValues();
                     const low = row.confidence === 'low';
                     return (
-                      <tr key={row.id} className={row.needsReview ? 'bg-warnSoft' : ''}>
-                        <FieldCell label="근무일" tip={rawTip(row, 'workDate')} low={low}>
-                          <input className={inputClass} type="date" value={values.workDate} onChange={(event) => updateDraft(row.id, { workDate: event.target.value })} />
-                        </FieldCell>
-                        <FieldCell label="품번" tip={rawTip(row, 'itemCode')} low={low}>
-                          <input className={inputClass} value={values.itemCode} onChange={(event) => updateDraft(row.id, { itemCode: event.target.value })} />
-                        </FieldCell>
-                        <FieldCell label="LOT" tip={rawTip(row, 'lotNo')} low={low}>
-                          <input className={inputClass} value={values.lotNo} onChange={(event) => updateDraft(row.id, { lotNo: event.target.value })} />
-                        </FieldCell>
-                        <FieldCell label="시작" tip={rawTip(row, 'startTime')} low={low}>
-                          <input className={inputClass} value={values.startTime} onChange={(event) => updateDraft(row.id, { startTime: event.target.value })} />
-                        </FieldCell>
-                        <FieldCell label="종료" tip={rawTip(row, 'endTime')} low={low}>
-                          <input className={inputClass} value={values.endTime} onChange={(event) => updateDraft(row.id, { endTime: event.target.value })} />
-                        </FieldCell>
-                        <FieldCell label="수량" tip={rawTip(row, 'qty')} low={low}>
-                          <input className={inputClass} inputMode="numeric" value={values.qty} onChange={(event) => updateDraft(row.id, { qty: event.target.value })} />
-                        </FieldCell>
-                        <td data-label="불량" data-wide="" className="px-2 py-1 align-top" title={rawTip(row, 'defectBreakdown')}>
-                          <DefectFields
-                            items={values.defectBreakdown}
-                            onChange={(defectBreakdown) => updateDraft(row.id, { defectBreakdown })}
-                          />
-                        </td>
-                        <FieldCell label="메모" tip={rawTip(row, 'taskNote')} low={low}>
-                          <input className={inputClass} value={values.taskNote} onChange={(event) => updateDraft(row.id, { taskNote: event.target.value })} />
-                        </FieldCell>
-                        <FieldCell label="공정" tip={rawTip(row, 'processCode')} low={low}>
-                          <input className={inputClass} value={values.processCode} onChange={(event) => updateDraft(row.id, { processCode: event.target.value })} />
-                        </FieldCell>
-                        <td data-label="신뢰도" className={`whitespace-nowrap px-2 py-2 ${low ? 'font-medium text-warn' : 'text-muted'}`}>{row.confidence || '—'}</td>
-                        <td data-label="중복" className="whitespace-nowrap px-2 py-2 text-muted">{row.isDuplicate ? '예' : '아니오'}</td>
-                        <td data-wide="" className="whitespace-nowrap px-2 py-1">
-                          <button type="button" className={actionClass} disabled={busy} onClick={() => saveRow(row.id)}>행 저장</button>
-                          <button type="button" className={`${actionClass} ml-1`} disabled={busy} onClick={() => deleteRow(row.id)}>행 삭제</button>
-                        </td>
-                      </tr>
+                      <Fragment key={row.id}>
+                        <tr className={row.needsReview ? 'bg-warnSoft' : ''}>
+                          <FieldCell label="근무일" tip={rawTip(row, 'workDate')} low={low}>
+                            <input className={inputClass} type="date" value={values.workDate} onChange={(event) => updateDraft(row.id, { workDate: event.target.value })} />
+                          </FieldCell>
+                          <FieldCell label="품번" tip={rawTip(row, 'itemCode')} low={low}>
+                            <input className={inputClass} value={values.itemCode} onChange={(event) => updateDraft(row.id, { itemCode: event.target.value })} />
+                          </FieldCell>
+                          <FieldCell label="LOT" tip={rawTip(row, 'lotNo')} low={low}>
+                            <input className={inputClass} value={values.lotNo} onChange={(event) => updateDraft(row.id, { lotNo: event.target.value })} />
+                          </FieldCell>
+                          <FieldCell label="시작" tip={rawTip(row, 'startTime')} low={low}>
+                            <input className={inputClass} value={values.startTime} onChange={(event) => updateDraft(row.id, { startTime: event.target.value })} />
+                          </FieldCell>
+                          <FieldCell label="종료" tip={rawTip(row, 'endTime')} low={low}>
+                            <input className={inputClass} value={values.endTime} onChange={(event) => updateDraft(row.id, { endTime: event.target.value })} />
+                          </FieldCell>
+                          <FieldCell label="수량" tip={rawTip(row, 'qty')} low={low}>
+                            <input className={inputClass} inputMode="numeric" value={values.qty} onChange={(event) => updateDraft(row.id, { qty: event.target.value })} />
+                          </FieldCell>
+                          <td data-label="불량" data-wide="" className="px-2 py-1 align-top" title={rawTip(row, 'defectBreakdown')}>
+                            <DefectFields
+                              items={values.defectBreakdown}
+                              onChange={(defectBreakdown) => updateDraft(row.id, { defectBreakdown })}
+                            />
+                          </td>
+                          <FieldCell label="메모" tip={rawTip(row, 'taskNote')} low={low}>
+                            <input className={inputClass} value={values.taskNote} onChange={(event) => updateDraft(row.id, { taskNote: event.target.value })} />
+                          </FieldCell>
+                          <FieldCell label="공정" tip={rawTip(row, 'processCode')} low={low}>
+                            <input className={inputClass} value={values.processCode} onChange={(event) => updateDraft(row.id, { processCode: event.target.value })} />
+                          </FieldCell>
+                          <td data-label="신뢰도" className={`whitespace-nowrap px-2 py-2 ${low ? 'font-medium text-warn' : 'text-muted'}`}>{row.confidence || '—'}</td>
+                          <td data-label="중복" className="whitespace-nowrap px-2 py-2 text-muted">{row.isDuplicate ? '예' : '아니오'}</td>
+                          <td data-wide="" className="whitespace-nowrap px-2 py-1">
+                            <button type="button" className={actionClass} disabled={busy} onClick={() => saveRow(row.id)}>행 저장</button>
+                            <button type="button" className={`${actionClass} ml-1`} disabled={busy} onClick={() => deleteRow(row.id)}>행 삭제</button>
+                          </td>
+                        </tr>
+                        {row.needsReview && row.reviewReasons?.length ? (
+                          <tr className="bg-warnSoft">
+                            <td colSpan={12} data-wide="" className="px-2 pb-2 pt-0">
+                              <div className="flex flex-wrap gap-1">
+                                {row.reviewReasons.map((reason, index) => (
+                                  <span
+                                    key={`${reason?.code || reason}-${index}`}
+                                    className="rounded-full border border-warn/30 bg-warnSoft px-1.5 py-0.5 text-[10px] font-medium text-warn"
+                                  >
+                                    {reviewReasonLabel(reason)}
+                                  </span>
+                                ))}
+                              </div>
+                            </td>
+                          </tr>
+                        ) : null}
+                      </Fragment>
                     );
                   })}
                 </tbody>
