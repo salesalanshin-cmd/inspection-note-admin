@@ -138,6 +138,10 @@ describe('worklog export columns', () => {
     assert.equal(original.불량코드1, 'A014');
     assert.equal(original['수량≥3000'], 1);
     assert.equal(original.중복, 1);
+    const rowDup = buildOriginalExportRow(sample({ is_duplicate: false, dup_kind: 2, excluded: true, excluded_reason: '수량 이상 ≥10000 (일일 상한 초과)' }));
+    assert.equal(rowDup.중복, 2);
+    assert.equal(rowDup.제외, 1);
+    assert.equal(rowDup.제외사유, '수량 이상 ≥10000 (일일 상한 초과)');
     assert.equal(corrected.불량코드1, '');
     assert.equal(corrected.불량수량1, 4);
     assert.equal(corrected.불량코드2, '');

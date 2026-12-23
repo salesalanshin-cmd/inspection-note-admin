@@ -9,8 +9,11 @@ import {
   isReviewQueueRow,
   qtyAccuracy,
   summarizeReviewCorrections,
+  planManualAliasFixes,
+  recomputeReviewReasons,
 } from '../lib/worklogReview.js';
 import { defectGradeBChecked } from '../lib/worklogExtract.js';
+import { aliasMapKey } from '../lib/ocrAlias.js';
 
 describe('worklog review diff', () => {
   const before = {
@@ -131,5 +134,74 @@ describe('worklog review grade', () => {
     assert.deepEqual(changes.map((change) => change.field), ['defect_breakdown']);
     assert.equal(changes[0].before[0].grade, 'B');
     assert.equal(changes[0].after[0].grade, null);
+  });
+});
+
+describe('worklog review aliases', () => {
+  it('수동 정정은 사전 등록 후보를 만든다', () => {
+    const fixes = planManualAliasFixes({
+      before: {
+        item_code: '94500',
+        defect_breakdown: [{ raw_code: 'A90', code: null, qty: 2 }],
+      },
+      after: {
+        item_code: 'D070030',
+        defect_breakdown: [{ raw_code: 'A009', code: 'A009', qty: 2 }],
+      },
+      itemCodeRaw: '94500',
+    });
+    assert.deepEqual(fixes, [
+      { kind: 'item', rawBefore: '94500', canonical: 'D070030' },
+      { kind: 'code', rawBefore: 'A90', canonical: 'A009' },
+    ]);
+  });
+
+  it('이전 품번이 비어 있으면 품번 사전은 만들지 않는다', () => {
+    const fixes = planManualAliasFixes({
+      before: { item_code: null, defect_breakdown: [] },
+      after: { item_code: 'D070030', defect_breakdown: [] },
+    });
+    assert.deepEqual(fixes, []);
+  });
+
+  it('사유가 해결되면 review_reasons에서 빠진다', () => {
+    const aliases = new Map([
+      [aliasMapKey('item', '94500'), { id: 'i1', canonical: 'D070030', auto_apply: false, hits: 1 }],
+      [aliasMapKey('code', 'A90'), { id: 'c1', canonical: 'A009', auto_apply: false, hits: 1 }],
+    ]);
+    const open = recomputeReviewReasons({
+      itemCode: '94500',
+      itemCodeRaw: '94500',
+      defectBreakdown: [{ raw_code: 'A90', code: null, qty: 2 }],
+      aliases,
+    });
+    assert.equal(open.some((reason) => reason.code === 'item_suggestion'), true);
+    assert.equal(open.some((reason) => reason.code === 'code_unmatched'), true);
+    const closed = recomputeReviewReasons({
+      itemCode: 'D070030',
+      itemCodeRaw: '94500',
+      defectBreakdown: [{ raw_code: 'A009', code: 'A009', qty: 2 }],
+      aliases,
+    });
+    assert.deepEqual(closed, []);
+  });
+
+  it('수량이 상한 아래면 qty_outlier 사유가 빠진다', () => {
+    const open = recomputeReviewReasons({
+      itemCode: '94500',
+      itemCodeRaw: '94500',
+      defectBreakdown: [],
+      qty: 12000,
+      limitRules: new Map(),
+    });
+    assert.equal(open.some((reason) => reason.code === 'qty_outlier'), true);
+    const closed = recomputeReviewReasons({
+      itemCode: '94500',
+      itemCodeRaw: '94500',
+      defectBreakdown: [],
+      qty: 100,
+      limitRules: new Map(),
+    });
+    assert.equal(closed.some((reason) => reason.code === 'qty_outlier'), false);
   });
 });

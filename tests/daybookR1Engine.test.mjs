@@ -206,6 +206,7 @@ test('R1 신규 조회는 테넌트 한정, LOT 원장 품번으로 스캔 중�
   const result = await loadDays(db, 'tenant', { ...query, holidays: Promise.resolve([]), decisions: Promise.resolve([]) });
   assert.ok(seen.every(q => q.query.get('company_id') === 'eq.tenant' && q.method === 'GET'));
   assert.equal(seen.find(q => q.table === 'worklog_rows').query.get('is_duplicate'), 'eq.false');
+  assert.equal(seen.find(q => q.table === 'worklog_rows').query.get('excluded'), 'eq.false');
   assert.equal(seen.find(q => q.table === 'mes_lot_master').query.get('lot_id'), 'in.(ID)');
   assert.equal(result.days[0].metrics[0].value, 100);
   assert.equal(result.days[0].pendingCount, 0);
