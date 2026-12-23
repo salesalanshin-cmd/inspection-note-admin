@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { EXTRACT_PROMPT_VERSION, EXTRACT_SYSTEM_PROMPT, normalizeFormEvidence } from '../lib/ocrExtract.js';
 import { isAnthropicBillingStop } from '../lib/worklogExtractJob.js';
+import { DEFECT_CODE_DEFINITIONS } from '../lib/defectCodeDefinitions.js';
+import { formatDefectCodeList } from '../lib/classifyPromptFormat.js';
 import {
   buildDedupKey,
   buildWorklogInserts,
@@ -33,6 +35,22 @@ describe('matchDefectCode', () => {
     assert.equal(matchDefectCode('ZZ9'), null);
     assert.equal(matchDefectCode(''), null);
     assert.equal(matchDefectCode(null), null);
+  });
+
+  it('A14, A16, A18을 OCR 추가 코드로 맞춘다', () => {
+    assert.equal(matchDefectCode('A14'), 'A014');
+    assert.equal(matchDefectCode('A16'), 'A016');
+    assert.equal(matchDefectCode('A18'), 'A018');
+    assert.equal(matchDefectCode('A01'), 'A001');
+    assert.equal(matchDefectCode('A00'), null);
+    assert.equal(matchDefectCode('A90'), null);
+  });
+
+  it('정의 목록은 23개이고 분류 프롬프트에 A014가 없다', () => {
+    assert.equal(DEFECT_CODE_DEFINITIONS.length, 23);
+    assert.equal(DEFECT_CODE_DEFINITIONS.some((item) => item.code === 'A014'), false);
+    assert.doesNotMatch(formatDefectCodeList('없음'), /A014/);
+    assert.doesNotMatch(formatDefectCodeList('주조'), /A014/);
   });
 });
 
