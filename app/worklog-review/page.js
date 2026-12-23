@@ -7,6 +7,8 @@ import { notifyAction } from '../../lib/actionFeedback';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import WorklogPhotoViewer from '../../components/WorklogPhotoViewer';
 import records from '../../components/RecordTable.module.css';
+import { exportDateStamp, exportWorkbook } from '../../lib/exportExcel';
+import { defectGradeBChecked } from '../../lib/worklogExtract';
 
 const FORM_LABEL = {
   final_inspection: '최종검사',
@@ -54,6 +56,7 @@ function valuesFromRow(row) {
     defectBreakdown: (row.defectBreakdown || []).map((item) => ({
       raw_code: item.raw_code || item.code || '',
       qty: item.qty == null ? '' : String(item.qty),
+      gradeB: defectGradeBChecked(item),
     })),
   };
 }
@@ -67,6 +70,7 @@ function payloadFromValues(values) {
       .map((item) => ({
         raw_code: item.raw_code,
         qty: item.qty === '' ? null : Number(item.qty),
+        grade: item.gradeB ? 'B' : null,
       })),
   };
 }
@@ -100,6 +104,10 @@ export default function WorklogReviewPage() {
   const [detailError, setDetailError] = useState(null);
   const [notice, setNotice] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [exportFrom, setExportFrom] = useState('');
+  const [exportTo, setExportTo] = useState('');
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState(null);
 
   const loadList = useCallback(async () => {
     const params = new URLSearchParams({ scope, form });
@@ -250,6 +258,33 @@ export default function WorklogReviewPage() {
     setDrafts((current) => ({ ...current, [id]: emptyValues() }));
   }
 
+  async function downloadRawExport() {
+    setExportError(null);
+    if (!exportFrom || !exportTo) {
+      setExportError('작업일 시작과 끝을 고르세요.');
+      return;
+    }
+    setExporting(true);
+    try {
+      const params = new URLSearchParams({ from: exportFrom, to: exportTo });
+      const response = await fetch(`/api/worklog-review/export?${params.toString()}`, { cache: 'no-store' });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error || '엑셀 내보내기에 실패했습니다.');
+      exportWorkbook(
+        [
+          { name: '원본', rows: body.sheets?.original || [] },
+          { name: '정정', rows: body.sheets?.corrected || [] },
+        ],
+        `worklog_export_${exportDateStamp()}.xlsx`
+      );
+    } catch (err) {
+      setExportError(err.message);
+      notifyAction('작업일보 원본·정정 엑셀 내보내기에 실패했습니다.', 'error');
+    } finally {
+      setExporting(false);
+    }
+  }
+
   const completePhoto = useCallback(async (andNext) => {
     if (!selectedId || busy) return;
     if (dirtyIds.length) {
@@ -356,8 +391,20 @@ export default function WorklogReviewPage() {
             근무일 끝
             <input className={`${inputClass} mt-1`} type="date" value={to} onChange={(event) => { listFeedback.mark(); setTo(event.target.value); }} />
           </label>
+          <label className="text-xs text-muted">
+            내보내기 작업일 시작
+            <input className={`${inputClass} mt-1`} type="date" value={exportFrom} onChange={(event) => setExportFrom(event.target.value)} />
+          </label>
+          <label className="text-xs text-muted">
+            내보내기 작업일 끝
+            <input className={`${inputClass} mt-1`} type="date" value={exportTo} onChange={(event) => setExportTo(event.target.value)} />
+          </label>
+          <button type="button" className={`${actionClass} self-end`} disabled={exporting} onClick={downloadRawExport}>
+            {exporting ? '내보내는 중...' : '엑셀 내보내기(원본·정정)'}
+          </button>
         </div>
         {listError ? <p className="mt-3 text-sm text-danger">{listError}</p> : null}
+        {exportError ? <p className="mt-3 text-sm text-danger">{exportError}</p> : null}
       </header>
 
       <div className="grid min-w-0 flex-1 grid-cols-1 content-start lg:min-h-[720px] lg:grid-cols-[minmax(12rem,15rem)_minmax(0,1fr)]">
@@ -531,12 +578,24 @@ function DefectFields({ items, onChange }) {
               onChange(next);
             }}
           />
+          <label className="flex items-center gap-1 whitespace-nowrap text-xs text-muted">
+            <input
+              type="checkbox"
+              checked={item.gradeB === true}
+              onChange={(event) => {
+                const next = list.slice();
+                next[index] = { ...item, gradeB: event.target.checked };
+                onChange(next);
+              }}
+            />
+            B급
+          </label>
         </div>
       ))}
       <button
         type="button"
         className="min-h-10 text-sm font-medium text-accent"
-        onClick={() => onChange([...list, { raw_code: '', qty: '' }])}
+        onClick={() => onChange([...list, { raw_code: '', qty: '', gradeB: false }])}
       >
         + 불량
       </button>

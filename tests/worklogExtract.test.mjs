@@ -2,11 +2,15 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { EXTRACT_PROMPT_VERSION, EXTRACT_SYSTEM_PROMPT, normalizeFormEvidence } from '../lib/ocrExtract.js';
 import { isAnthropicBillingStop } from '../lib/worklogExtractJob.js';
+import { DEFECT_CODE_DEFINITIONS } from '../lib/defectCodeDefinitions.js';
+import { formatDefectCodeList } from '../lib/classifyPromptFormat.js';
 import {
   buildDedupKey,
   buildWorklogInserts,
   docTypeForForm,
   matchDefectCode,
+  normalizeDefects,
+  splitGradeSuffix,
   matchRatio,
   needsReviewForRow,
   planWorklogDedup,
@@ -33,6 +37,56 @@ describe('matchDefectCode', () => {
     assert.equal(matchDefectCode('ZZ9'), null);
     assert.equal(matchDefectCode(''), null);
     assert.equal(matchDefectCode(null), null);
+  });
+
+  it('A14, A16, A18을 OCR 추가 코드로 맞춘다', () => {
+    assert.equal(matchDefectCode('A14'), 'A014');
+    assert.equal(matchDefectCode('A16'), 'A016');
+    assert.equal(matchDefectCode('A18'), 'A018');
+    assert.equal(matchDefectCode('A01'), 'A001');
+    assert.equal(matchDefectCode('A00'), null);
+    assert.equal(matchDefectCode('A90'), null);
+  });
+
+  it('정의 목록은 23개이고 분류 프롬프트에 A014가 없다', () => {
+    assert.equal(DEFECT_CODE_DEFINITIONS.length, 23);
+    assert.equal(DEFECT_CODE_DEFINITIONS.some((item) => item.code === 'A014'), false);
+    assert.doesNotMatch(formatDefectCodeList('없음'), /A014/);
+    assert.doesNotMatch(formatDefectCodeList('주조'), /A014/);
+  });
+});
+
+describe('splitGradeSuffix', () => {
+  it('B 접미만 떼고 그 밖의 괄호는 원문을 유지한다', () => {
+    assert.deepEqual(splitGradeSuffix('A001(B)'), { base: 'A001', grade: 'B' });
+    assert.deepEqual(splitGradeSuffix('A001 ( b )'), { base: 'A001', grade: 'B' });
+    assert.deepEqual(splitGradeSuffix('A001(A)'), { base: 'A001(A)', grade: null });
+    assert.deepEqual(splitGradeSuffix('A001'), { base: 'A001', grade: null });
+  });
+});
+
+describe('normalizeDefects grade', () => {
+  it('끝의 (B)를 등급으로 나누고 원문과 합계는 유지한다', () => {
+    for (const raw of ['A001(B)', 'A001 (B)', 'A001( b )']) {
+      const result = normalizeDefects([{ raw_code: raw, qty: 4 }]);
+      assert.deepEqual(result.breakdown, [{ raw_code: raw, code: 'A001', qty: 4, grade: 'B' }]);
+      assert.equal(result.defectQty, 4);
+    }
+  });
+
+  it('B가 아닌 괄호 접미는 매칭하지 않고 grade 키를 넣지 않는다', () => {
+    const rejected = normalizeDefects([{ raw_code: 'A001(A)', qty: 3 }]);
+    assert.deepEqual(rejected.breakdown, [{ raw_code: 'A001(A)', code: null, qty: 3 }]);
+    assert.equal(Object.prototype.hasOwnProperty.call(rejected.breakdown[0], 'grade'), false);
+    assert.equal(rejected.defectQty, 3);
+
+    const plain = normalizeDefects([{ raw_code: 'A001', qty: 2 }, { raw_code: 'A002', qty: 5 }]);
+    assert.deepEqual(plain.breakdown, [
+      { raw_code: 'A001', code: 'A001', qty: 2 },
+      { raw_code: 'A002', code: 'A002', qty: 5 },
+    ]);
+    assert.equal(plain.breakdown.every((item) => !Object.prototype.hasOwnProperty.call(item, 'grade')), true);
+    assert.equal(plain.defectQty, 7);
   });
 });
 

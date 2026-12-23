@@ -217,6 +217,9 @@ export default function InspectionDashboardPage() {
           OCR {formatQty(quality.ocrRows)}행
         </p>
       ) : null}
+      {data ? (
+        <p className="text-sm text-text">B급 {formatQty(kpi?.bGradeQty || 0)}개 포함</p>
+      ) : null}
 
       <section className="rounded-xl bg-surface p-5 shadow-card">
         <h2 className="mb-3 text-sm font-medium text-text">기간별 검사수량 · 불량률</h2>
@@ -253,7 +256,15 @@ export default function InspectionDashboardPage() {
                 <XAxis xAxisId="qty" type="number" stroke="#506178" fontSize={13} tickLine={false} allowDecimals={false} />
                 <XAxis xAxisId="ratio" type="number" orientation="top" stroke="#8A590D" fontSize={13} tickLine={false} domain={[0, 1]} tickFormatter={(value) => `${Math.round(value * 100)}%`} />
                 <YAxis type="category" dataKey="label" stroke="#506178" fontSize={13} width={148} tickLine={false} />
-                <Tooltip contentStyle={tooltipStyle} formatter={(value, name) => [name === '누적비율' ? formatRate(value) : formatQty(value), name]} />
+                <Tooltip
+                  contentStyle={tooltipStyle}
+                  formatter={(value, name, item) => {
+                    if (name === '누적비율') return [formatRate(value), name];
+                    const bQty = item?.payload?.bGradeQty;
+                    const shown = formatQty(value);
+                    return [bQty ? `${shown} (B급 ${formatQty(bQty)}개)` : shown, name];
+                  }}
+                />
                 <Legend />
                 <Bar xAxisId="qty" dataKey="qty" name="수량" fill="#3D6EF5" radius={[0, 4, 4, 0]} barSize={14} />
                 <Line xAxisId="ratio" dataKey="cumRatio" name="누적비율" stroke="#8A590D" strokeWidth={2} dot />
