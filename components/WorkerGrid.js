@@ -12,6 +12,8 @@ import {
   normalizeWorkerLang, normalizeWorkerRole, workerLangLabel,
 } from '../lib/constants';
 import WorkerEquipmentAccessFields from './WorkerEquipmentAccessFields';
+import { UpdateBadge } from './WorkerUpdates';
+import { trackUpdates } from '../lib/inspection/deviceUpdates';
 
 const field = 'block h-9 min-w-0 w-full rounded-md border border-border bg-surface px-2 text-sm text-text placeholder:text-muted/70 hover:border-accent/50 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20 disabled:opacity-60';
 const cell = 'min-w-0 md:py-2 md:px-2';
@@ -78,11 +80,11 @@ function CellSelect({ name, label, value, options, disabled, save, column }) {
 }
 
 const shifts = [{ value: '', label: hasExplicitAutoShift() ? '미지정' : '자동 판단' }, ...workerShiftChoices()];
-const labels = ['작업자 / 표시 이름', '역할 / 근무조', '조직 / 공정', '국적 / 사용 언어', '담당 설비 / 업무', '연락처 / 메모', '집계 / 관리'];
-const widths = ['w-[12rem]', 'w-[7.5rem]', 'w-[9rem]', 'w-[9rem]', 'w-[16rem]', 'w-[12rem]', 'w-[7rem]'];
+const labels = ['작업자 / 표시 이름', ...(trackUpdates ? ['앱 업데이트 (KST)'] : []), '역할 / 근무조', '조직 / 공정', '국적 / 사용 언어', '담당 설비 / 업무', '연락처 / 메모', '집계 / 관리'];
+const widths = ['w-[12rem]', ...(trackUpdates ? ['w-[10rem]'] : []), 'w-[7.5rem]', 'w-[9rem]', 'w-[9rem]', 'w-[16rem]', 'w-[12rem]', 'w-[7rem]'];
 
 const WorkerRow = memo(function WorkerRow({
-  name, row, saving, disabled, selected, toggle, onSave, options, month,
+  name, row, saving, disabled, selected, toggle, onSave, options, month, update,
 }) {
   const [expanded, setExpanded] = useState(false);
   const status = row ? getWorkerListStatus(row) : { tone: 'muted', label: '미등록' };
@@ -118,6 +120,9 @@ const WorkerRow = memo(function WorkerRow({
             <CellText {...common} column="display_name" value={row?.display_name} label="표시 이름" placeholder="원본 이름 사용" />
           </div>
         </td>
+        {trackUpdates && <td className={cell + ' col-span-2'}>
+          <UpdateBadge update={update} />
+        </td>}
         <td className={cell}><div className={pair}>
           <CellSelect {...common} column="role" label="역할" value={normalizeWorkerRole(row?.role)} options={WORKER_ROLES} />
           <CellSelect {...common} column="default_shift" label="근무조" value={row?.default_shift} options={shifts} />
@@ -186,13 +191,13 @@ const WorkerRow = memo(function WorkerRow({
   );
 });
 
-export default function WorkerGrid({ names, directoryMap, saving, disabled, selected, toggle, allSelected, toggleAll, onSave, options, emptyLabel }) {
+export default function WorkerGrid({ names, directoryMap, saving, disabled, selected, toggle, allSelected, toggleAll, onSave, options, emptyLabel, updates }) {
   const month = formatKstISODate(new Date()).slice(0, 7);
   return (
     <div className="overflow-auto rounded-xl border border-border bg-surface shadow-card md:max-h-[max(55vh,25rem)]">
       {[['grid-nationality', options.nationalityChoices], ['grid-process', options.processChoices], ['grid-organization', options.organizationChoices]].map(([id, choices]) =>
         <datalist key={id} id={id}>{choices.map(value => <option key={value} value={value} />)}</datalist>)}
-      <table className="block w-full text-left text-sm md:table md:min-w-[72.5rem] md:table-fixed">
+      <table className={'block w-full text-left text-sm md:table md:table-fixed ' + (trackUpdates ? 'md:min-w-[82.5rem]' : 'md:min-w-[72.5rem]')}>
         <thead className="sticky top-0 z-20 hidden bg-surface2 text-xs text-muted md:table-header-group">
           <tr>{labels.map((label, index) =>
             <th key={label} className={widths[index] + ' border-b border-border px-2 py-3 font-medium ' +
@@ -205,7 +210,7 @@ export default function WorkerGrid({ names, directoryMap, saving, disabled, sele
         <tbody className="block md:table-row-group">
           {names.map(name => <WorkerRow key={name} name={name} row={directoryMap.get(name)}
             saving={saving.has(name)} disabled={disabled} selected={selected.has(name)}
-            toggle={toggle} onSave={onSave} options={options} month={month} />)}
+            toggle={toggle} onSave={onSave} options={options} month={month} update={updates?.get(name)} />)}
           {!names.length && <tr><td colSpan={labels.length} className="p-12 text-center text-sm text-muted">{emptyLabel}</td></tr>}
         </tbody>
       </table>

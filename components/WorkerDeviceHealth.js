@@ -3,6 +3,8 @@
 import { useEffect, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { belowMinimum, validPolicy, workerDeviceRows } from '../lib/inspection/deviceHealth';
+import { deviceUpdate, matchesUpdate } from '../lib/inspection/deviceUpdates';
+import { UpdateBadge } from './WorkerUpdates';
 
 const api = '/api/workers/devices';
 const button = 'rounded border border-border px-2 py-1 text-sm hover:bg-surface2 disabled:opacity-50';
@@ -52,23 +54,33 @@ function Minimum({platform, current, releases, save, busy}) {
   </form>;
 }
 
-export default function WorkerDeviceHealth({names}) {
+export function useWorkerDevices(track) {
   const [open,setOpen] = useState(false);
   const [state,setState] = useState(null);
   const [tick,setTick] = useState(0);
+  const [loading,setLoading] = useState(track);
+  const [error,setError] = useState('');
+  const active = track || open;
+  useEffect(() => {
+    if (!active) return;
+    const c = new AbortController();
+    setError('');setLoading(true);
+    call('',null,c.signal).then(s => {if (!c.signal.aborted) setState(s);})
+      .catch(e => {if (!c.signal.aborted) setError(e.message);})
+      .finally(() => {if (!c.signal.aborted) setLoading(false);});
+    return () => c.abort();
+  },[active,tick]);
+  return { track, open, setOpen, state, loading, error, tick, refresh: () => setTick(n => n+1) };
+}
+
+export default function WorkerDeviceHealth({names, health}) {
+  const { track, open, setOpen, state, tick, refresh, loading } = health;
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState('');
   const [message,setMessage] = useState('');
   const [detailId,setDetailId] = useState(null);
   const [detail,setDetail] = useState(null);
-  useEffect(() => {
-    if (!open) return;
-    const c = new AbortController();
-    setError('');setState(null);setDetail(null);
-    call('',null,c.signal).then(s => {if (!c.signal.aborted) setState(s);})
-      .catch(e => {if (!c.signal.aborted) setError(e.message);});
-    return () => c.abort();
-  },[open,tick]);
+  const [onlyPending,setOnlyPending] = useState(false);
   useEffect(() => {
     if (!open || !detailId) return;
     const c = new AbortController();
@@ -83,36 +95,46 @@ export default function WorkerDeviceHealth({names}) {
     try {
       await call('',body);
       setMessage(body.action==='request'?'다음 접속 시 진단을 요청했습니다.':'최소 버전을 저장했습니다.');
-      setTick(n => n+1);
+      refresh();
     } catch(e) {setError(e.message+' 저장 여부는 새로고침으로 확인해주세요.');}
     finally {setBusy(false);}
   }
-  const devices = state ? workerDeviceRows(names,state.devices) : [];
+  const devices = state ? workerDeviceRows(names,state.devices).filter(d =>
+    !onlyPending || matchesUpdate(deviceUpdate(d.id ? d : null, state).status, 'pending')) : [];
   return <section className="space-y-3 border-y border-border py-3 text-sm">
     <div className="flex items-center justify-between gap-2">
       <h2 className="font-semibold">작업자별 앱 · 기기 상태</h2>
       <div className="flex gap-2">
         {open && <button className={button} title="기기 상태 새로고침" aria-label="기기 상태 새로고침"
-          disabled={busy} onClick={() => {setMessage('');setTick(n => n+1);}}><RefreshCw size={16}/></button>}
+          disabled={busy || loading} onClick={() => {setMessage('');setError('');refresh();}}><RefreshCw size={16}/></button>}
         <button className={button} aria-expanded={open} onClick={() => setOpen(!open)}>{open?'접기':'기기 목록 열기'}</button>
       </div>
     </div>
     {open && <>
       {error && <p role="alert" className="text-danger">{error}</p>}
       {message && <p role="status">{message}</p>}
-      {!state && !error && <p role="status">기기 상태 조회 중…</p>}
+      {health.error && <p role="alert" className="text-danger">{health.error}</p>}
+      {loading && <p role="status">기기 상태 조회 중…</p>}
       {state && <>
+        {track && <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs text-muted">상단 작업자 필터와 별도로 이전 기기와 작업자 미선택 기기까지 표시합니다.</span>
+          <label className="inline-flex min-h-9 items-center gap-2">
+            <input type="checkbox" className="h-4 w-4 accent-accent" checked={onlyPending} onChange={e => setOnlyPending(e.target.checked)} />
+            미반영 기기만
+          </label>
+        </div>}
         <div className="overflow-x-auto">
           <table className="w-full min-w-[64rem] text-left text-sm">
-            <thead className="bg-surface2"><tr>{['작업자','앱 버전 / 빌드','OS · 모델','마지막 접속 (KST)','마지막 성공 스캔 (KST)','설비 캐시 / 카메라','진단'].map(h =>
+            <thead className="bg-surface2"><tr>{['작업자','앱 버전 / 빌드',...(track ? ['업데이트 (KST)'] : []),'OS · 모델','마지막 접속 (KST)','마지막 성공 스캔 (KST)','설비 캐시 / 카메라','진단'].map(h =>
               <th key={h} className={td}>{h}</th>)}</tr></thead>
             <tbody>{devices.map(d => {
               const info=d.info || {}, old=belowMinimum(info.appVersion,state.policies[info.platform]);
               return <tr key={d.id || 'worker:'+d.worker_name} className={old?'bg-dangerSoft':''}>
                 <td className={td}>{d.worker_name || '작업자 미선택'}</td>
-                {!d.id ? <td colSpan={6} className={td+' text-muted'}>보고한 기기 없음</td> : <>
+                {!d.id ? <td colSpan={track ? 7 : 6} className={td+' text-muted'}>보고한 기기 없음</td> : <>
                   <td className={td+(old?' font-semibold text-danger':'')}>{info.appVersion || '미확인'} / {info.build || '-'}
                     {old && <div>최소 {state.policies[info.platform]} 미달</div>}</td>
+                  {track && <td className={td}><UpdateBadge update={deviceUpdate(d,state)} detail /></td>}
                   <td className={td}>{os[info.platform]} {info.osVersion || '-'}<div>{info.model || '모델 미확인'}</div></td>
                   <td className={td}>{stamp(d.last_seen)}</td><td className={td}>{stamp(d.last_scan)}</td>
                   <td className={td}><details><summary className="cursor-pointer">{info.masterVersion === d.server_master ? '캐시 일치' : info.masterVersion ? '캐시 불일치' : '캐시 미보고'}</summary>
@@ -131,7 +153,7 @@ export default function WorkerDeviceHealth({names}) {
               </tr>;
             })}</tbody>
           </table>
-          {!devices.length && <div className="py-2">작업자 또는 보고한 기기가 없습니다.</div>}
+          {!devices.length && <div className="py-2">{onlyPending ? '미반영으로 확인된 기기가 없습니다.' : '작업자 또는 보고한 기기가 없습니다.'}</div>}
         </div>
         <details className="space-y-2"><summary className="cursor-pointer font-semibold">최소 네이티브 버전 관리</summary>
           {['ios','android'].map(p => <Minimum key={p} platform={p} current={state.configured[p]} releases={state.releases} save={save} busy={busy}/>)}

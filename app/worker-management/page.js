@@ -14,7 +14,9 @@ import {
 import { makeWorkerExport } from '../../lib/workerExcel';
 import PageHeader from '../../components/PageHeader';
 import ListTruncationNotice from '../../components/ListTruncationNotice';
-import WorkerDeviceHealth from '../../components/WorkerDeviceHealth';
+import WorkerDeviceHealth, { useWorkerDevices } from '../../components/WorkerDeviceHealth';
+import WorkerUpdates from '../../components/WorkerUpdates';
+import { matchesUpdate, trackUpdates, workerUpdates } from '../../lib/inspection/deviceUpdates';
 import WorkerGrid from '../../components/WorkerGrid';
 import WorkerRegistrationModal from '../../components/WorkerRegistrationModal';
 import WorkerUploadModal, { downloadWorkerFile } from '../../components/WorkerUploadModal';
@@ -36,6 +38,9 @@ export default function WorkerManagementPage() {
   const [filterUnassigned, setFilterUnassigned] = useState(false);
   const [filterUnset, setFilterUnset] = useState(false);
   const [filterOrganization, setFilterOrganization] = useState('');
+  const health = useWorkerDevices(trackUpdates);
+  const [platform, setPlatform] = useState('');
+  const [updateFilter, setUpdateFilter] = useState('');
   const [selectedNames, setSelectedNames] = useState(() => new Set());
   const [bulkEquipmentId, setBulkEquipmentId] = useState('');
   const [bulkShiftChoice, setBulkShiftChoice] = useState('');
@@ -60,7 +65,7 @@ export default function WorkerManagementPage() {
 
   const unassignedCount = baseTableNames.filter(name => !directoryMap.get(name)?.default_equipment_id).length;
   const unsetCount = baseTableNames.filter(name => isWorkerSetupIncomplete(directoryMap.get(name))).length;
-  const tableNames = useMemo(() => {
+  const matchingNames = useMemo(() => {
     const term = search.trim().toLowerCase();
     return baseTableNames.filter(name => {
       const row = directoryMap.get(name);
@@ -72,6 +77,12 @@ export default function WorkerManagementPage() {
       );
     });
   }, [baseTableNames, directoryMap, search, filterUnassigned, filterUnset, filterOrganization]);
+  const updates = useMemo(() => trackUpdates && health.state
+    ? workerUpdates(matchingNames, health.state, platform) : null, [matchingNames, health.state, platform]);
+  const tableNames = useMemo(() => {
+    if (!updates) return matchingNames;
+    return matchingNames.filter(name => updates.rows.has(name) && matchesUpdate(updates.rows.get(name).status, updateFilter));
+  }, [matchingNames, updates, updateFilter]);
   const organizationChoices = useMemo(() => organizationOptions(workerDirectory), [workerDirectory]);
   const options = useMemo(() => ({
     equipmentList, equipmentError, organizationChoices, reportNames,
@@ -202,6 +213,8 @@ export default function WorkerManagementPage() {
               onChange={event => setShowAllWorkers(event.target.checked)} />퇴사·숨김 포함
           </label>
         </div>
+        {trackUpdates && <WorkerUpdates health={health} platform={platform} setPlatform={setPlatform}
+          filter={updateFilter} setFilter={setUpdateFilter} counts={updates?.counts} />}
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
           <div className="flex items-center gap-3">
             <span className="shrink-0 text-sm font-semibold text-text">작업자 {tableNames.length}명</span>
@@ -313,14 +326,14 @@ export default function WorkerManagementPage() {
           </div>
         )}
         {formError && <div className="rounded-xl bg-dangerSoft px-3 py-2 text-sm text-danger" role="alert">{formError}</div>}
-        <WorkerGrid names={tableNames} directoryMap={directoryMap} saving={saving} disabled={bulkSaving}
+        <WorkerGrid names={tableNames} directoryMap={directoryMap} saving={saving} disabled={bulkSaving} updates={updates?.rows}
           selected={selectedNames} toggle={toggleSelect} allSelected={allVisibleSelected} toggleAll={toggleSelectAllVisible}
           onSave={upsertWorker} options={options} emptyLabel={everyNames.length ? '조건에 맞는 작업자가 없습니다.' : '등록된 작업자가 없습니다.'} />
         <p className="text-xs leading-relaxed text-muted">
           원본 이름은 검사 이력과 연결됩니다. 이름을 다르게 표시하려면 표시 이름을 수정하세요.
           메모에 ‘퇴사’가 있으면 기본 목록에서 숨겨집니다. 집계 제외 또는 목록 숨김 시 디케이메탈 MES 개인 코드가 미사용으로 전환되며 기존 검사 이력은 유지됩니다.
         </p>
-        <WorkerDeviceHealth names={everyNames} />
+        <WorkerDeviceHealth names={everyNames} health={health} />
       </div>
       {modal?.type === 'new' && <WorkerRegistrationModal initialName={modal.name} directory={workerDirectory}
         options={options} onSave={save} onClose={() => setModal(null)} />}

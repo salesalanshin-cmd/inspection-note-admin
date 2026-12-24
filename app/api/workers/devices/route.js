@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { withInspectionAdmin } from '../../../../lib/inspection/adminHttp';
+import { getCompanyCode } from '../../../../lib/company';
+import { getDeviceReleases } from '../../../../lib/inspection/deviceRelease.server';
 import { deviceIdPattern, validPolicy } from '../../../../lib/inspection/deviceHealth';
 
 export const dynamic = 'force-dynamic';
@@ -19,10 +21,11 @@ export async function GET(request) {
       return error ? dbFailure() : data || fail('기기를 찾지 못했습니다.',404);
     }
     const now = new Date().toISOString();
-    const [policies, releases] = await Promise.all([
+    const [policies, releases, updates] = await Promise.all([
       supabase.from('inspection_device_policy').select('platform,min_version,install_version').eq('company_id',companyId),
       supabase.from('inspection_verified_install').select('platform,native_version,native_build,install_url,field_install_verified_at,valid_until')
         .eq('company_id',companyId).lte('verified_at',now).gt('valid_until',now).order('verified_at',{ascending:false}),
+      getDeviceReleases(getCompanyCode()),
     ]);
     if (policies.error || releases.error) return dbFailure();
     const devices = [];
@@ -38,7 +41,7 @@ export async function GET(request) {
     const targets = releases.data.map(r => ({...r,eligible:!!r.field_install_verified_at && Date.parse(r.field_install_verified_at)<=Date.parse(now)}));
     const effective = policies.data.filter(p => targets.some(r => r.eligible &&
       r.platform === p.platform && r.native_version === p.install_version));
-    return {devices, policies:Object.fromEntries(effective.map(p => [p.platform,p.min_version])),
+    return {devices, updates, checkedAt:new Date().toISOString(), policies:Object.fromEntries(effective.map(p => [p.platform,p.min_version])),
       configured:Object.fromEntries(policies.data.map(p => [p.platform,p])), releases:targets};
   });
 }
