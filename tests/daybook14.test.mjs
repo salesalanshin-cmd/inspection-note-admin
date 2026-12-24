@@ -35,6 +35,16 @@ test('C1·C2 family cavity uses the sum including defects, de-duplicates paper, 
   const legacy=buildDays(data,{...query,r14:false,mobileScans:scans}).days[0].metrics[0];
   assert.equal(legacy.unit,'개'); assert.equal(legacy.rank,undefined);
 });
+test('family master uses the paired total only with both products at the same station',()=>{
+  const family={parts:['LH','RH'].map(item=>({item,cavity:4,itemCavity:2,family:'mold'}))};
+  const output=mobileScans=>buildDays(data,{...query,casting:family,mobileScans}).days[0].metrics[0];
+  const left=scan('s1','A',1000),right=scan('s2','A',1000,'RH');
+  const both=output([left,right]);
+  assert.deepEqual([both.value,both.pieces,both.cavity],[500,2000,4]);
+  const single=output([left]);
+  assert.deepEqual([single.value,single.pieces,single.cavity,single.singleFamilySide],[500,1000,2,true]);
+  assert.equal(output([left,{...right,equipment:'DC2'}]).value,1000);
+});
 test('multiple processes on one day count each result in its own unit and compare only within the primary process',()=>{
   const mobileScans=[...scans,scan('GR','A',1800,'P',{process:'GR'})];
   const day=buildDays(data,{...query,mobileScans}).days[0];
