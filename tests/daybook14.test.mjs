@@ -35,6 +35,16 @@ test('C1·C2 family cavity uses the sum including defects, de-duplicates paper, 
   const legacy=buildDays(data,{...query,r14:false,mobileScans:scans}).days[0].metrics[0];
   assert.equal(legacy.unit,'개'); assert.equal(legacy.rank,undefined);
 });
+test('multiple processes on one day count each result in its own unit and compare only within the primary process',()=>{
+  const mobileScans=[...scans,scan('GR','A',1800,'P',{process:'GR'})];
+  const day=buildDays(data,{...query,mobileScans}).days[0];
+  const m=day.metrics[0];
+  assert.deepEqual([day.process,m.value,m.unit,m.sampleSize,m.rank,day.metrics[1].value],['주조',1240,'샷',4,4,10]);
+  assert.deepEqual(m.processOutputs.map(x=>[x.process,x.value,x.unit]),[['주조',1240,'샷'],['사상',1800,'개']]);
+  const alternate=buildDays({...data,worker_directory:[{...workers[0],process:'사상'},...workers.slice(1)]},
+    {...query,mobileScans}).days[0];
+  assert.deepEqual([alternate.process,alternate.metrics[0].value,alternate.metrics[0].unit],['사상',1800,'개']);
+});
 test('C1 no fabricated zero, missing cavity excluded and no cross-process rank',()=>{
   const result=mobileScans=>buildDays(data,{...query,mobileScans}).days[0].metrics[0];
   const missing=result([scan('missing','A',16,'unknown'),...scans.slice(2)]);

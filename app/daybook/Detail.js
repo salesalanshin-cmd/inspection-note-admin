@@ -33,6 +33,9 @@ function Report({ day }) {
         {m.unit==='샷' && m.pieces!=null && <p className="text-sm">
           {formatValue(m.pieces,'개')} · {m.cavities?.join(' / ')}CAV
         </p>}
+        {m.processOutputs?.filter(x=>x.process!==day.process).map(x=><p key={x.process} className="text-sm">
+          {x.process} {formatValue(x.value,x.unit)}{x.missingCavity?' · 캐비티 미등록':''}
+        </p>)}
         {m.plcShots!=null && <p className="text-xs text-muted">PLC 참고 {formatValue(m.plcShots,'샷')}</p>}
         {m.rank!=null && <p className="my-1 text-sm font-semibold text-accent">{m.sampleSize}명 중 {m.rank}등</p>}
         <p className="mb-2 flex-1 text-xs text-muted">{m.detail}</p>

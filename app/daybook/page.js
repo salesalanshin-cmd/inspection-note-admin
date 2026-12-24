@@ -44,6 +44,7 @@ async function exportRows(rows, query, warnings) {
       '출근 (한국시간)': wall(r.clockIn).replace('T', ' '), '퇴근 (한국시간)': wall(r.clockOut).replace('T', ' '),
       근태: r.clockIn || r.clockOut ? (r.estimated ? '추정' : '확인') : '',
       '근무 (분)': r.minutes, '비가동/부수작업 (분)': r.downtimeIncomplete && !r.downtimeMinutes ? null : r.downtimeMinutes, '비가동 수신': r.downtimeIncomplete?'일부 미확인':'', '가동률 (%)':r.utilizationPct,'비가동/부수작업 (%)':r.downtimePct,'중복 검토':r.pendingCount, 설비: r.equipment.join(', '),
+      '다른 공정 실적':r.metrics[0].processOutputs?.filter(x=>x.process!==r.process).map(x=>x.process+' '+formatValue(x.value,x.unit)).join(' / '),
       '생산 실적 (개)': r.metrics[0].pieces, '생산 실적 (샷)':r.metrics[0].unit==='샷'?r.metrics[0].value:null,
       '캐비티':r.metrics[0].missingCavity?'미등록':r.metrics[0].cavities?.join(', '), 'PLC 참고 (샷)':r.metrics[0].plcShots,
       ...Object.fromEntries(r.metrics.slice(1).map(m => [labels[m.key] + ' (' + m.unit + ')', m.value])),
@@ -88,6 +89,8 @@ function DayTable({ rows, sort, onSort, onOpen }) {
           <td className="px-2 text-left text-muted">{shiftName(day.shift)}</td>
           {day.metrics.map(m => <td key={m.key} className={'px-2 ' + (m.value == null ? 'text-slate-400' : 'font-medium')}
             title={m.detail}>{m.key==='defects'&&(m.count>0||m.value!=null)?m.count+'건 · ':''}{m.missingReason && m.value==null ? (m.incomplete?'조회 미완료':'기록 없음') : formatValue(m.value, m.unit)}
+            {m.processOutputs?.filter(x=>x.process!==day.process).map(x=>
+              <div key={x.process} className="text-xs text-muted">{x.process} {formatValue(x.value,x.unit)}</div>)}
             {m.missingCavity && <div className="text-xs text-warn">캐비티 미등록</div>}
             {m.rank!=null&&<div className="text-xs text-accent">{m.rank}위 / {m.sampleSize}명</div>}
           </td>)}
