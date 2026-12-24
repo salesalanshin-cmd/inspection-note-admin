@@ -19,10 +19,10 @@ export async function GET(request) {
     const db=createServiceRoleClient({noStore:true});
     const companyId=await getCompanyId();
     const date=addIsoDays(formatKstISODate(new Date()),-1);
-    const result=await readBook({db,companyId,admin:true},{start:date,end:date,r1:true,view:'range',batch:true});
-    if(result.warnings?.some(w=>!w.startsWith('PLC 마지막')))throw Error();
+    const result=await readBook({db,companyId,admin:true},{start:date,end:date,r1:true,r14:true,view:'range',batch:true});
+    if(result.warningCodes?.some(code=>code!=='plcGap'))throw Error();
     const standings=result.days.map(d=>({name:d.name,process:d.process,metrics:d.metrics.map(
-      ({key,average,rank,percent,sampleSize,workDays})=>({key,average,rank,percent,sampleSize,workDays}))}));
+      ({key,unit,averageUnit,average,rank,percent,sampleSize,workDays})=>({key,unit:averageUnit||unit,average,rank,percent,sampleSize,workDays}))}));
     const {error}=await db.from('daybook_r1_daily').upsert({company_id:companyId,work_date:date,standings,
       calculated_at:new Date().toISOString()},{onConflict:'company_id,work_date'});
     if(error)throw Error();

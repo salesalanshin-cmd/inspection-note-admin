@@ -39,7 +39,7 @@ async function serve(request, write) {
     const admin = auth.authMethod === 'session';
     const ctx = { admin, companyId, db:createServiceRoleClient({ noStore:true }) };
     const query=new URL(request.url).searchParams;
-    if (!write) return reply(await readBook(ctx, {...parameters(query, admin),r1:query.get('r1')==='1'}));
+    if (!write) return reply(await readBook(ctx, {...parameters(query, admin),r1:query.get('r1')==='1',r14:query.get('r14')==='1'}));
     if (new URL(request.url).searchParams.has('subject')) throw new DaybookError(403, '다른 작업자의 기록은 조회만 할 수 있습니다.');
     if (admin) {
       const protocol = request.headers.get('x-forwarded-proto') || new URL(request.url).protocol.slice(0,-1);

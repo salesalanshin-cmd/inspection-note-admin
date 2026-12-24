@@ -10,7 +10,7 @@ import { Notice, button, dayLabel, duration, formatValue, labels, primary, shift
 function Report({ day }) {
   const summary = [
     ['출근', time(day.clockIn, day.date)], ['퇴근', time(day.clockOut, day.date)],
-    ['근무시간', duration(day.minutes)], ['비가동/부수작업',duration(day.downtimeMinutes)],['가동률',formatValue(day.utilizationPct,'%')],['비가동/부수작업 비율',formatValue(day.downtimePct,'%')],
+    ['근무시간', duration(day.minutes)], ['비가동/부수작업',day.downtimeIncomplete ? (day.downtimeMinutes ? duration(day.downtimeMinutes)+' · 일부 확인' : '수신 미확인') : duration(day.downtimeMinutes)],['가동률',formatValue(day.utilizationPct,'%')],['비가동/부수작업 비율',formatValue(day.downtimePct,'%')],
   ];
   return <>
     <section aria-label="근무 요약" className="rounded-xl border border-border bg-surface px-4 py-3">
@@ -28,12 +28,18 @@ function Report({ day }) {
     <section aria-label="일일 지표" className="grid grid-cols-2 gap-2 sm:grid-cols-3">
       {day.metrics.map(m => <article key={m.key} className="flex flex-col rounded-xl border border-border bg-surface p-3 sm:p-4">
         <h3 className="text-sm font-semibold text-muted">{labels[m.key]}</h3>
-        <strong className="my-1 text-2xl tabular-nums">{formatValue(m.value, m.unit)}</strong>
+        <strong className="my-1 text-2xl tabular-nums">{m.key==='production' && m.value==null ?
+          m.incomplete?'조회 미완료':m.missingReason==='unverified'?'원장 확인 필요':'기록 없음' : formatValue(m.value, m.unit)}</strong>
+        {m.unit==='샷' && m.pieces!=null && <p className="text-sm">
+          {formatValue(m.pieces,'개')} · {m.cavities?.join(' / ')}CAV
+        </p>}
+        {m.plcShots!=null && <p className="text-xs text-muted">PLC 참고 {formatValue(m.plcShots,'샷')}</p>}
+        {m.rank!=null && <p className="my-1 text-sm font-semibold text-accent">{m.sampleSize}명 중 {m.rank}등</p>}
         <p className="mb-2 flex-1 text-xs text-muted">{m.detail}</p>
         <div className="space-y-0.5 border-t border-border pt-2 text-xs">
-          <p>평소 {formatValue(m.median, m.unit)}</p>
-          <p>월초부터 일평균 {formatValue(m.average,m.unit)}</p>
-          <p className="text-accent">{m.rank!=null?m.rank+'위 / '+m.sampleSize+'명 · 상위 '+m.percent+'%':m.sampleSize<3?'비교 인원 부족':'순위 없음'}</p>
+          <p>월초부터 평일 출근일 평균 {formatValue(m.average,m.averageUnit||m.unit)}</p>
+          <p>평소 중앙값 {formatValue(m.median, m.averageUnit||m.unit)}</p>
+          <p className="text-accent">{m.rank!=null?'상위 '+m.percent+'%':m.missingCavity||m.incomplete?'비교 제외':m.sampleSize<3?'비교 인원 부족':'순위 없음'}</p>
           {!!m.top3?.length&&<p className="leading-5 text-muted">{m.top3.map(t=>t.rank+'위 '+t.name).join(' · ')}</p>}
         </div>
       </article>)}
@@ -42,7 +48,7 @@ function Report({ day }) {
       <summary className="cursor-pointer font-semibold">지표와 비교 기준</summary>
       <div className="mt-2 space-y-1 rounded-lg border border-border bg-surface p-3">
         <p>평소 수치는 지난 4주 같은 요일에 본인이 같은 공정에서 기록한 값의 중앙값입니다. 동료 비교는 월초부터 조회일까지 주말·MES 휴일을 제외한 출근일의 일평균을 사용합니다.</p>
-        <p>생산은 동일 공정·품번을 우선 비교하며, 자료가 부족하면 동일 톤수 설비를 비교합니다. 검사노트의 확인된 수량만 합산합니다. 작업일보에 작업자가 비어 있으면 업로더를 기준으로 계산합니다.</p>
+        <p>생산과 불량은 같은 공정 안에서만 비교합니다. 생산은 같은 품번, 같은 톤수, 같은 공정 순으로 비교 대상을 찾습니다. 주조는 총생산 수량을 캐비티 수로 나눈 샷으로 비교하며, 캐비티가 없으면 개수만 표시합니다. 나머지 지표는 전 작업자를 비교합니다. 검사노트의 확인된 수량만 합산합니다. 작업일보에 작업자가 비어 있으면 업로더를 기준으로 계산합니다.</p>
         <p>불량 검출률은 불량 수량을 작업 수량으로 나눈 값입니다. 주조 불량은 설비와 원재료 등의 영향이 있어 참고용으로 표시합니다. 개인 점수에는 반영하지 않습니다.</p>
         <p>AI 일치율은 재판독이 있는 기록만 계산합니다. 자료가 부족한 값은 — 로 표시합니다. 확인된 10분 이상 PLC 구간은 담당자별로 반영합니다. 미지정 구간은 담당자를 확인한 뒤 반영합니다.</p>
       </div>
@@ -77,12 +83,13 @@ function TimelineRow({ event, date, show }) {
         <div className="mb-1 h-2 overflow-hidden rounded bg-slate-200"><div className="h-2 rounded bg-rose-500" style={{width:Math.min(100,Math.ceil((Date.parse(event.endAt)-Date.parse(event.at))/600000)/72*100)+'%'}}/></div>
         <small>{duration(Math.round((Date.parse(event.endAt)-Date.parse(event.at))/60000))}</small>
       </div>}
+      {event.annotation && <p className="text-sm text-muted">{event.annotation}</p>}
       {downtime ? <StopInfo stop={downtime} date={date} show={show} /> : <>
         <p className="text-sm text-muted">{event.summary}</p>
         {event.ai && <p className={'mt-1 text-xs font-semibold ' + (event.ai.includes('불일치') ? 'text-warn' : 'text-good')}>{event.ai}</p>}
         {plc && <div className="mt-2 flex flex-wrap items-center gap-2">
           <span className="text-xs">{plc.equipment} · {plc.pending?'담당자 확인 필요':'자동 집계'}</span>
-          <button className={button} onClick={() => show({ plc })}><Plus size={15} />코드 지정</button>
+          {(!plc.code || plc.code==='UNASSIGNED') && <button className={button} onClick={() => show({ plc })}><Plus size={15} />코드 지정</button>}
         </div>}
       </>}
     </div>

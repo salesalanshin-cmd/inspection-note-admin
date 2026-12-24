@@ -8,11 +8,15 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import WorklogPhotoViewer from '../../components/WorklogPhotoViewer';
 import records from '../../components/RecordTable.module.css';
 import { exportDateStamp, exportWorkbook } from '../../lib/exportExcel';
-import { defectGradeBChecked } from '../../lib/worklogExtract';
+import { defectGradeBChecked, productionProcess } from '../../lib/worklogExtract';
 
 const FORM_LABEL = {
   final_inspection: '최종검사',
   working_report: '작업일보',
+  casting: '주조 작업일보',
+  casting_detail: '주조 세부작업일보',
+  machining: '가공 작업일보',
+  grinding: '사상 작업일보',
 };
 
 const inputClass = 'w-full min-w-0 rounded-lg border border-border bg-surface px-2 py-2 text-base text-text focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20 md:text-sm';
@@ -31,6 +35,7 @@ const RAW_KEY = {
 
 function emptyValues() {
   return {
+    sheetWorker: '',
     workDate: '',
     itemCode: '',
     lotNo: '',
@@ -45,6 +50,7 @@ function emptyValues() {
 
 function valuesFromRow(row) {
   return {
+    sheetWorker: row.sheetWorker || '',
     workDate: row.workDate || '',
     itemCode: row.itemCode || '',
     lotNo: row.lotNo || '',
@@ -253,9 +259,16 @@ export default function WorklogReviewPage() {
     }
   }
 
-  function addRow() {
+  function addRow(suggestion, archiveIndex) {
+    if (production && dirtyIds.length) {
+      setDetailError('작성 중인 행을 먼저 저장하세요.');
+      return;
+    }
     const id = `new-${crypto.randomUUID()}`;
-    setDrafts((current) => ({ ...current, [id]: emptyValues() }));
+    const fields = suggestion ? valuesFromRow(suggestion) : emptyValues();
+    if (suggestion) fields.archiveIndex = archiveIndex;
+    fields.processCode = productionProcess(detail?.photo?.formType) || fields.processCode;
+    setDrafts((current) => ({ ...current, [id]: fields }));
   }
 
   async function downloadRawExport() {
@@ -356,6 +369,8 @@ export default function WorklogReviewPage() {
     })),
   ];
   const stats = list?.stats;
+  const production = productionProcess(detail?.photo?.formType);
+  const archive = scope === 'archive';
 
   return (
     <div className="flex min-h-full flex-col">
@@ -370,25 +385,31 @@ export default function WorklogReviewPage() {
         <div className="mt-3 grid grid-cols-2 gap-3 sm:flex sm:flex-wrap sm:items-end">
           <label className="text-xs text-muted">
             범위
-            <select className={`${inputClass} mt-1`} value={scope} onChange={(event) => { listFeedback.mark(); setScope(event.target.value); }}>
+            <select className={`${inputClass} mt-1`} value={scope} onChange={(event) => {
+              listFeedback.mark();
+              if (event.target.value === 'archive' && !productionProcess(form)) setForm('all');
+              setScope(event.target.value);
+            }}>
               <option value="needs">검토 필요만</option>
               <option value="all">전체</option>
+              <option value="archive">생산일보 미추출 원본</option>
             </select>
           </label>
           <label className="text-xs text-muted">
             양식
             <select className={`${inputClass} mt-1`} value={form} onChange={(event) => { listFeedback.mark(); setForm(event.target.value); }}>
               <option value="all">전체</option>
-              <option value="final_inspection">최종검사</option>
-              <option value="working_report">작업일보</option>
+              {Object.entries(FORM_LABEL).map(([key, label]) => (
+                <option key={key} value={key} disabled={archive && !productionProcess(key)}>{label}</option>
+              ))}
             </select>
           </label>
           <label className="text-xs text-muted">
-            근무일 시작
+            {archive ? '촬영일 시작' : '근무일 시작'}
             <input className={`${inputClass} mt-1`} type="date" value={from} onChange={(event) => { listFeedback.mark(); setFrom(event.target.value); }} />
           </label>
           <label className="text-xs text-muted">
-            근무일 끝
+            {archive ? '촬영일 끝' : '근무일 끝'}
             <input className={`${inputClass} mt-1`} type="date" value={to} onChange={(event) => { listFeedback.mark(); setTo(event.target.value); }} />
           </label>
           <label className="text-xs text-muted">
@@ -423,7 +444,7 @@ export default function WorklogReviewPage() {
                 <div className="mt-0.5 text-xs text-muted">
                   {FORM_LABEL[photo.formType] || photo.formType || '양식 없음'}
                   {' · '}
-                  검토 {photo.needsReviewCount}
+                  {archive ? `입력 ${photo.rowCount}행` : `검토 ${photo.needsReviewCount}`}
                 </div>
               </button>
             ))}
@@ -448,20 +469,42 @@ export default function WorklogReviewPage() {
                   </>
                 ) : '사진을 고르세요.'}
               </div>
-              <button type="button" className={actionClass} disabled={!selectedId || busy} onClick={addRow}>행 추가</button>
-              <button type="button" className={primaryClass} disabled={!selectedId || busy} onClick={() => completePhoto(false)}>
+              <button type="button" className={actionClass} disabled={!selectedId || detail?.photo?.id !== selectedId || busy} onClick={() => addRow()}>행 추가</button>
+              <button type="button" className={primaryClass} disabled={!selectedId || !detail?.rows?.length || busy} onClick={() => completePhoto(false)}>
                 이 사진 검토 완료
               </button>
               <button type="button" className={actionClass} disabled={!selectedId || busy} onClick={goNext}>다음 사진</button>
             </div>
             <p className="px-3 py-2 text-xs text-muted">Ctrl+Enter = 이 사진 검토 완료 후 다음 사진. 노란 행은 검토가 필요하며, 신뢰도 low인 입력값은 OCR 원문과 비교할 수 있습니다.</p>
+            {production && (
+              <div className="space-y-2 px-3 pb-2 text-sm">
+                <p>사진에 적힌 작업자와 불량을 포함한 총생산수량(개)을 확인하세요. 작업자가 여러 명이면 쉼표로 구분합니다.</p>
+                {production === '주조' && <p className="text-warn">SHOT 수는 수량에 입력하지 마세요. 같은 실적이 주조·세부 일보에 모두 있으면 한 번만 등록하세요.</p>}
+                {archive && <p className="text-muted">처음 판독할 때 실적 행이 저장되지 않은 사진입니다. 원본과 아래 입력 내역을 대조해 누락된 행만 추가하세요.</p>}
+                {detail.suggestions?.length > 0 && (
+                  <details open className="rounded-lg bg-surface2 p-2">
+                    <summary>이전 OCR 참고값 · 원본 확인 후 행 저장 시 반영</summary>
+                    {detail.suggestions.map((s, i) => {
+                      const saved = detail.rows.some(r => r.raw?.archive_index === i);
+                      return (
+                        <div key={i} className="mt-2 flex flex-wrap items-center gap-2">
+                          <span>{[s.workDate, s.sheetWorker, s.itemCode, s.lotNo, s.startTime, s.endTime, s.qty == null ? '수량 미확인' : s.qty + '개'].filter(Boolean).join(' · ')}</span>
+                          <button type="button" className={actionClass} disabled={busy || saved || dirtyIds.length > 0 || selectedId !== detail.photo.id}
+                            onClick={() => addRow(s, i)}>{saved ? '입력 완료' : '입력칸에 복사'}</button>
+                        </div>
+                      );
+                    })}
+                  </details>
+                )}
+              </div>
+            )}
             {detailError ? <p className="px-3 pt-2 text-sm text-danger">{detailError}</p> : null}
             {notice ? <p className="px-3 pt-2 text-sm text-good">{notice}</p> : null}
             <div className={`${records.region} min-h-0 flex-1 overflow-auto`}>
               <table aria-label="작업일보 검토 행" className={`${records.table} ${records.editable} w-full border-collapse text-sm`}>
                 <thead className="sticky top-0 bg-surface2 text-left text-muted">
                   <tr>
-                    {['근무일', '품번', 'LOT', '시작', '종료', '수량', '불량', '메모', '공정', '신뢰도', '중복', ''].map((label) => (
+                    {[...(production ? ['작업자'] : []), '근무일', '품번', 'LOT', '시작', '종료', '수량', '불량', '메모', '공정', '신뢰도', '중복', ''].map((label) => (
                       <th key={label || 'actions'} className="whitespace-nowrap px-2 py-2 font-medium">{label}</th>
                     ))}
                   </tr>
@@ -472,6 +515,9 @@ export default function WorklogReviewPage() {
                     const low = row.confidence === 'low';
                     return (
                       <tr key={row.id} className={row.needsReview ? 'bg-warnSoft' : ''}>
+                        {production && <FieldCell label="작업자" low={low}>
+                          <input className={inputClass} value={values.sheetWorker} onChange={(event) => updateDraft(row.id, { sheetWorker: event.target.value })} />
+                        </FieldCell>}
                         <FieldCell label="근무일" tip={rawTip(row, 'workDate')} low={low}>
                           <input className={inputClass} type="date" value={values.workDate} onChange={(event) => updateDraft(row.id, { workDate: event.target.value })} />
                         </FieldCell>
@@ -500,7 +546,7 @@ export default function WorklogReviewPage() {
                           <input className={inputClass} value={values.taskNote} onChange={(event) => updateDraft(row.id, { taskNote: event.target.value })} />
                         </FieldCell>
                         <FieldCell label="공정" tip={rawTip(row, 'processCode')} low={low}>
-                          <input className={inputClass} value={values.processCode} onChange={(event) => updateDraft(row.id, { processCode: event.target.value })} />
+                          <input className={inputClass} readOnly={!!production} value={values.processCode} onChange={(event) => updateDraft(row.id, { processCode: event.target.value })} />
                         </FieldCell>
                         <td data-label="신뢰도" className={`whitespace-nowrap px-2 py-2 ${low ? 'font-medium text-warn' : 'text-muted'}`}>{row.confidence || '—'}</td>
                         <td data-label="중복" className="whitespace-nowrap px-2 py-2 text-muted">{row.isDuplicate ? '예' : '아니오'}</td>

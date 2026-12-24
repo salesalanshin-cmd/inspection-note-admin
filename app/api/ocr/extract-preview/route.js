@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { fetchAllPages } from '../../../../lib/attendance/pagedQuery';
-import { getCompanyId } from '../../../../lib/company';
+import { getCompanyCode, getCompanyId } from '../../../../lib/company';
 import { formatKstISODate, kstWallToUtc } from '../../../../lib/kst';
 import { extractWorklog } from '../../../../lib/ocrExtract';
 import {
@@ -172,7 +172,7 @@ export async function GET(request) {
         const result = await extractWorklog(
           row.image_url,
           formatKstISODate(row.created_at),
-          { supabaseAdmin }
+          { supabaseAdmin, production: getCompanyCode() === 'dkmetal' }
         );
         items.push({
           id: row.id,

@@ -30,7 +30,7 @@ export function time(value, date) {
 }
 
 async function fetchPart(params,signal) {
-  const response=await fetch('/api/daybook?'+new URLSearchParams({...params,r1:'1'}), {signal,cache:'no-store'});
+  const response=await fetch('/api/daybook?'+new URLSearchParams({...params,r1:'1',r14:'1'}), {signal,cache:'no-store'});
   const data=await response.json();
   if(!response.ok || data.error) throw new Error(data.error || '기록을 불러오지 못했습니다.');
   return data;

@@ -43,8 +43,10 @@ async function exportRows(rows, query, warnings) {
       근무일: r.date, 작업자: r.displayName, '작업자 ID': r.name, 공정: r.process, 교대: shiftName(r.shift),
       '출근 (한국시간)': wall(r.clockIn).replace('T', ' '), '퇴근 (한국시간)': wall(r.clockOut).replace('T', ' '),
       근태: r.clockIn || r.clockOut ? (r.estimated ? '추정' : '확인') : '',
-      '근무 (분)': r.minutes, '비가동/부수작업 (분)': r.downtimeMinutes, '가동률 (%)':r.utilizationPct,'비가동/부수작업 (%)':r.downtimePct,'중복 검토':r.pendingCount, 설비: r.equipment.join(', '),
-      ...Object.fromEntries(r.metrics.map(m => [labels[m.key] + ' (' + m.unit + ')', m.value])),
+      '근무 (분)': r.minutes, '비가동/부수작업 (분)': r.downtimeIncomplete && !r.downtimeMinutes ? null : r.downtimeMinutes, '비가동 수신': r.downtimeIncomplete?'일부 미확인':'', '가동률 (%)':r.utilizationPct,'비가동/부수작업 (%)':r.downtimePct,'중복 검토':r.pendingCount, 설비: r.equipment.join(', '),
+      '생산 실적 (개)': r.metrics[0].pieces, '생산 실적 (샷)':r.metrics[0].unit==='샷'?r.metrics[0].value:null,
+      '캐비티':r.metrics[0].missingCavity?'미등록':r.metrics[0].cavities?.join(', '), 'PLC 참고 (샷)':r.metrics[0].plcShots,
+      ...Object.fromEntries(r.metrics.slice(1).map(m => [labels[m.key] + ' (' + m.unit + ')', m.value])),
       '불량 사진 건수':r.metrics[1].count,'불량 검출률 (%)':r.metrics[1].rate,'생산조건 실시':r.metrics[2].condition,
       설비점검: r.metrics[2].value == null ? '' : r.dots.equipment ? '실시' : '미실시',
       '3정5S': r.metrics[4].value == null ? '' : r.dots.fives ? '실시' : '미실시',
@@ -85,11 +87,12 @@ function DayTable({ rows, sort, onSort, onOpen }) {
           <td className="px-2 text-left">{day.process}</td>
           <td className="px-2 text-left text-muted">{shiftName(day.shift)}</td>
           {day.metrics.map(m => <td key={m.key} className={'px-2 ' + (m.value == null ? 'text-slate-400' : 'font-medium')}
-            title={m.detail}>{m.key==='defects'&&(m.count>0||m.value!=null)?m.count+'건 · ':''}{formatValue(m.value, m.unit)}
+            title={m.detail}>{m.key==='defects'&&(m.count>0||m.value!=null)?m.count+'건 · ':''}{m.missingReason && m.value==null ? (m.incomplete?'조회 미완료':'기록 없음') : formatValue(m.value, m.unit)}
+            {m.missingCavity && <div className="text-xs text-warn">캐비티 미등록</div>}
             {m.rank!=null&&<div className="text-xs text-accent">{m.rank}위 / {m.sampleSize}명</div>}
           </td>)}
           <td className="px-2" title={time(day.clockIn, day.date) + ' – ' + time(day.clockOut, day.date)}>{duration(day.minutes)}</td>
-          <td className={'px-2 ' + (day.downtimeMinutes ? 'font-semibold text-danger' : 'text-muted')}>{duration(day.downtimeMinutes)}</td>
+          <td className={'px-2 ' + (day.downtimeMinutes ? 'font-semibold text-danger' : 'text-muted')}>{day.downtimeIncomplete ? (day.downtimeMinutes ? duration(day.downtimeMinutes)+' · 일부 확인' : '수신 미확인') : duration(day.downtimeMinutes)}</td>
           <td className="px-2">{formatValue(day.utilizationPct,'%')}</td>
           <td className="pr-3 text-muted"><ChevronRight size={16} aria-hidden /></td>
         </tr>)}
