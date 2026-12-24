@@ -118,6 +118,15 @@ test('catalog failures keep piece counts while excluding shot comparisons',async
   assert.ok(r.warningCodes.includes('equipment'));
   assert.deepEqual([m.value,m.unit,m.incomplete,m.rank,m.missingCavity],[4960,'개',true,undefined,undefined]);
 });
+test('C4 ten minute threshold applies to the final assigned window, including shift boundaries',()=>{
+  const raw={id:'p',equipment_code:'DC1',start_at:time('10:00'),end_at:time('10:20'),assigned_workers:['A','B','C'],
+    worker_periods:[{worker:'A',start:time('10:17'),end:time('10:20')},{worker:'B',start:time('10:10'),end:time('10:20')}]};
+  const now=Date.parse(time('18:00'));
+  const periods=automaticPeriods([raw],new Map(),new Set(roster),now);
+  const subjects=['A','B','C'].map(name=>({name,date,events:[],clockIn:name==='C'?time('10:11'):time('08:00')}));
+  attachPeriods(subjects,[],periods,new Map(),now,time('18:00'),true);
+  assert.deepEqual(subjects.map(d=>[d.downtimeMinutes,d.events.length]),[[0,0],[10,1],[0,0]]);
+});
 test('C4 twenty minutes, actual worker windows, manual memo, MES priority, no duplicate minutes',()=>{
   const plc={id:'p',equipment_code:'DC1',start_at:time('10:00'),end_at:time('10:20'),assigned_workers:['A','B'],
     code:'repair',title:'정비',worker_periods:[{worker:'B',start:time('10:05'),end:time('10:18')}]};
