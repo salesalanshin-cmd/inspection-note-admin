@@ -6,11 +6,47 @@ import {
   buildNewWorkerRow,
   buildRestorePatch,
   classifyWorkerImport,
+  isWorkerSetupIncomplete,
   matchesOrganizationFilter,
   nationalityOptions,
   organizationOptions,
   parseWorkerPaste,
+  parseShiftToken,
+  shiftLabel,
+  workerShiftChoices,
 } from '../lib/workerBulk.js';
+import { getManualWorkerShift } from '../lib/analytics.js';
+
+describe('근무조 자동 판단과 빈칸 구분', () => {
+  it('국적이 있고 자동 판단을 선택하면 미설정에 포함하지 않는다', () => {
+    const set = { nationality: '한국', default_shift: 'auto' };
+    const rows = [set, { ...set, default_shift: 'night' }, { ...set, default_shift: 'day' },
+      { ...set, nationality: '  ' }, { ...set, default_shift: null }, { ...set, default_shift: ' ' },
+      { removed: true }, { excluded: true }, undefined];
+    assert.deepEqual(rows.map(isWorkerSetupIncomplete),
+      [false, false, false, true, true, true, false, false, true]);
+    assert.equal(shiftLabel(set.default_shift), '자동 판단');
+    assert.equal(shiftLabel(null), '미지정');
+  });
+
+  it('자동 판단은 신규·복원에서 보존하되 근태의 고정 교대로 취급하지 않는다', () => {
+    const row = buildNewWorkerRow({ name: '교대자', shift: 'auto', nationality: '베트남' });
+    assert.equal(row.default_shift, 'auto');
+    assert.equal(getManualWorkerShift([row], row.worker_name), null);
+    assert.deepEqual(buildRestorePatch({ shift: 'auto' }), { removed: false, default_shift: 'auto' });
+    assert.deepEqual(buildRestorePatch({ shift: '' }), { removed: false });
+    assert.equal(buildNewWorkerRow({ name: '신규' }).default_shift, null);
+  });
+
+  it('디케이메탈의 자동 판단 선택지만 허용하고 다른 회사의 기존 목록을 유지한다', () => {
+    assert.deepEqual(workerShiftChoices('dkmetal').map(item => item.value), ['day', 'night', 'auto']);
+    assert.deepEqual(workerShiftChoices('demo').map(item => item.value), ['day', 'night']);
+    for (const token of ['자동 판단', '자동판단', 'AUTO']) {
+      assert.deepEqual(parseShiftToken(token, 'dkmetal'), { shift: 'auto', error: null });
+      assert.ok(parseShiftToken(token, 'demo').error);
+    }
+  });
+});
 
 describe('parseWorkerPaste', () => {
   it('탭·쉼표 구분과 생략된 뒤 항목을 읽는다', () => {

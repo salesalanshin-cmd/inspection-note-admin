@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { notifyAction } from '../lib/actionFeedback';
 import { WORKER_LANGS, WORKER_ROLES, normalizeWorkerLang } from '../lib/constants';
-import { buildNewWorkerRow, buildRestorePatch, classifyWorkerImport, workerAddWarnings } from '../lib/workerBulk';
+import { buildNewWorkerRow, buildRestorePatch, classifyWorkerImport, workerAddWarnings, workerShiftChoices } from '../lib/workerBulk';
 import WorkerEquipmentAccessFields from './WorkerEquipmentAccessFields';
 
 const input = 'mt-1.5 block min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-text placeholder:text-muted focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20';
@@ -114,8 +114,7 @@ export default function WorkerRegistrationModal({ initialName, directory, option
               기본 교대
               <select className={input} value={form.shift} onChange={event => change('shift', event.target.value)}>
                 <option value="">{restoring ? '기존 설정 유지' : '미지정'}</option>
-                <option value="day">주간</option>
-                <option value="night">야간</option>
+                {workerShiftChoices().map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
               </select>
             </label>
             {!restoring && <>

@@ -5,6 +5,7 @@ import { Trash2 } from 'lucide-react';
 import ModalShell, { ModalFooterActions } from './ModalShell';
 import ConfirmDialog from './ConfirmDialog';
 import WorkerEquipmentAccessFields from './WorkerEquipmentAccessFields';
+import { hasExplicitAutoShift, shiftLabel } from '../lib/workerBulk';
 import {
   NATIONALITY_LANG_HINTS,
   WORKER_LANGS,
@@ -27,12 +28,6 @@ const NATIONALITY_PRESETS = [
   '중국',
   '스리랑카',
 ];
-
-function shiftLabel(defaultShift) {
-  if (defaultShift === 'day') return '주간';
-  if (defaultShift === 'night') return '야간';
-  return '미정(자동판단)';
-}
 
 function dutySummary(row) {
   const parts = [];
@@ -139,10 +134,8 @@ export default function WorkerEditModal({
 
   const processLabel = row?.process || '미지정';
   const roleLabel = workerRoleLabel(row?.role);
-  const defaultShift =
-    row?.default_shift === 'day' || row?.default_shift === 'night'
-      ? row.default_shift
-      : '';
+  const shiftSummary = !row?.default_shift && !hasExplicitAutoShift()
+    ? '미정(자동판단)' : shiftLabel(row?.default_shift);
 
   const langHint = useMemo(() => {
     const nat = nationality.trim();
@@ -201,7 +194,7 @@ export default function WorkerEditModal({
               </div>
               <div className="flex gap-2">
                 <dt className="w-16 shrink-0 text-muted">근무조</dt>
-                <dd>{shiftLabel(defaultShift)}</dd>
+                <dd>{shiftSummary}</dd>
               </div>
               <div className="flex gap-2">
                 <dt className="w-16 shrink-0 text-muted">담당업무</dt>

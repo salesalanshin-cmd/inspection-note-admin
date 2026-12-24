@@ -30,6 +30,16 @@ function sig(hm, type = 'fives', dayOffset = 0) {
 }
 
 describe('resolveAttendanceShift priority & windows', () => {
+  it('자동 판단은 기존 국적별 근태 규칙과 최근 근무·당일 기록 판정을 유지한다', () => {
+    for (const nationality of ['한국', '베트남', null]) {
+      const input = { workDate: WORK_DATE, signals: [sig('22:05'), sig('01:00', 'good', 1)],
+        dayPolicy: DAY_POL, nightPolicy: NIGHT_POL, nationality };
+      const auto = resolveAttendanceShift({ ...input, defaultShift: 'auto' });
+      assert.deepEqual(auto, resolveAttendanceShift({ ...input, defaultShift: null }));
+      assert.equal(auto.shift, nationality === '한국' ? SHIFT_DAY : SHIFT_NIGHT);
+    }
+  });
+
   it('외국인 + 19:39 한 장만 → default_shift night 이면 야간', () => {
     const r = resolveAttendanceShift({
       workDate: WORK_DATE,

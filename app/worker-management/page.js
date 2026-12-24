@@ -9,7 +9,7 @@ import { hasResignedNote } from '../../lib/analytics';
 import { WORKER_PROCESSES } from '../../lib/constants';
 import {
   isWorkerSetupIncomplete, matchesOrganizationFilter, nationalityOptions,
-  organizationOptions, shiftLabel, ORGANIZATION_UNSET,
+  organizationOptions, shiftLabel, workerShiftChoices, hasExplicitAutoShift, ORGANIZATION_UNSET,
 } from '../../lib/workerBulk';
 import { makeWorkerExport } from '../../lib/workerExcel';
 import PageHeader from '../../components/PageHeader';
@@ -194,7 +194,9 @@ export default function WorkerManagementPage() {
           <button type="button" className={filterButton(filterUnassigned)} aria-pressed={filterUnassigned}
             onClick={() => setFilterUnassigned(!filterUnassigned)}>설비 미지정 · {unassignedCount}</button>
           <button type="button" className={filterButton(filterUnset)} aria-pressed={filterUnset}
-            onClick={() => setFilterUnset(!filterUnset)}>국적·근무조 미설정 · {unsetCount}</button>
+            onClick={() => setFilterUnset(!filterUnset)}>
+            {hasExplicitAutoShift() ? '국적 또는 근무조 빈칸' : '국적·근무조 미설정'} · {unsetCount}
+          </button>
           <label className="inline-flex min-h-10 items-center gap-2 px-1 text-sm">
             <input type="checkbox" checked={showAllWorkers} className="h-4 w-4 accent-accent"
               onChange={event => setShowAllWorkers(event.target.checked)} />퇴사·숨김 포함
@@ -248,8 +250,7 @@ export default function WorkerManagementPage() {
                 className={`${inputClass} mt-1.5 block min-w-[8rem]`}
               >
                 <option value="">교대 선택</option>
-                <option value="day">주간</option>
-                <option value="night">야간</option>
+                {workerShiftChoices().map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
                 <option value="unset">미지정</option>
               </select>
             </label>

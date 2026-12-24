@@ -6,7 +6,7 @@ import { ChevronDown, EyeOff } from 'lucide-react';
 import { attendanceCardPath } from '../lib/attendance/card';
 import { formatKstISODate } from '../lib/kst';
 import { getWorkerListStatus } from '../lib/analytics';
-import { isWorkerSetupIncomplete } from '../lib/workerBulk';
+import { isWorkerSetupIncomplete, workerShiftChoices, hasExplicitAutoShift } from '../lib/workerBulk';
 import {
   NATIONALITY_LANG_HINTS, WORKER_LANGS, WORKER_ROLES,
   normalizeWorkerLang, normalizeWorkerRole, workerLangLabel,
@@ -77,7 +77,7 @@ function CellSelect({ name, label, value, options, disabled, save, column }) {
   );
 }
 
-const shifts = [{ value: '', label: '자동 판단' }, { value: 'day', label: '주간' }, { value: 'night', label: '야간' }];
+const shifts = [{ value: '', label: hasExplicitAutoShift() ? '미지정' : '자동 판단' }, ...workerShiftChoices()];
 const labels = ['작업자 / 표시 이름', '역할 / 근무조', '조직 / 공정', '국적 / 사용 언어', '담당 설비 / 업무', '연락처 / 메모', '집계 / 관리'];
 const widths = ['w-[12rem]', 'w-[7.5rem]', 'w-[9rem]', 'w-[9rem]', 'w-[16rem]', 'w-[12rem]', 'w-[7rem]'];
 

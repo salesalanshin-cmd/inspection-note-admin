@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import { withInspectionAdmin } from '../../../../lib/inspection/adminHttp';
 import { confirmedWrite } from '../../../../lib/confirmedWrite';
+import { getCompanyCode } from '../../../../lib/company';
+import { workerShiftChoices } from '../../../../lib/workerBulk';
 
 const editable = new Set([
   'display_name','nationality','default_shift','process','organization','role','lang','phone_number','note',
@@ -23,6 +25,10 @@ export async function POST(request) {
         name.length > 100 || !changes || typeof changes !== 'object' || Array.isArray(changes) ||
         !Object.keys(changes).length || Object.keys(changes).some(key => !editable.has(key))) {
       return NextResponse.json({ error: '작업자와 편집 항목을 확인해주세요.' }, { status: 400 });
+    }
+    if (changes.default_shift != null &&
+        !workerShiftChoices(getCompanyCode()).some(item => item.value === changes.default_shift)) {
+      return NextResponse.json({ error: '근무조 선택값을 확인해주세요.' }, { status: 400 });
     }
     const table = supabase.from('worker_directory');
     const query = action === 'create' ? table.insert({ ...changes, worker_name: name, company_id: companyId })

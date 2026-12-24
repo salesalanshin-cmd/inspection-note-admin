@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import * as XLSX from 'xlsx';
 import JSZip from 'jszip';
+import { parseWorkerPaste } from '../lib/workerBulk.js';
+import { changesMesWorker, planWorkerUpload } from '../lib/workerChanges.js';
 import {
   makeWorkerExport, makeWorkerTemplate, parseWorkerWorkbook,
   WORKER_EXCEL_LABELS, WORKER_EXCEL_LIMIT, WORKER_EXCEL_MAX_BYTES,
@@ -24,6 +26,35 @@ function asFile(rows, name = '작업자') {
 }
 
 describe('작업자 관리 엑셀', () => {
+  it('자동 판단을 목록·붙여넣기·다운로드·재업로드에서 보존하고 엑셀 빈칸은 유지한다', async t => {
+    const previous = process.env.NEXT_PUBLIC_COMPANY_CODE;
+    t.after(() => {
+      if (previous === undefined) delete process.env.NEXT_PUBLIC_COMPANY_CODE;
+      else process.env.NEXT_PUBLIC_COMPANY_CODE = previous;
+    });
+    process.env.NEXT_PUBLIC_COMPANY_CODE = 'dkmetal';
+    const template = XLSX.read(await makeWorkerTemplate(options), { type: 'array' });
+    assert.equal(template.Workbook.Names.find(item => item.Name === 'WorkerShifts').Ref, "'입력 안내'!$E$16:$E$18");
+    assert.equal(template.Sheets['입력 안내'].E18.v, '자동 판단');
+    assert.equal(parseWorkerPaste('신규,태국,자동 판단')[0].shift, 'auto');
+    const data = await makeWorkerExport([
+      { worker_name: '교대자', default_shift: 'auto' },
+      { worker_name: '빈칸', default_shift: null },
+    ], options);
+    const sheet = XLSX.read(data, { type: 'array' }).Sheets['작업자'];
+    assert.equal(sheet.D2.v, '자동 판단');
+    assert.equal(sheet.D3.v, '');
+    const rows = await parseWorkerWorkbook(data, options);
+    assert.deepEqual(rows.map(row => row.patch), [{ default_shift: 'auto' }, {}]);
+    const workers = [{ worker_name: '교대자', default_shift: 'night' }, { worker_name: '빈칸', default_shift: 'day' }];
+    assert.deepEqual(planWorkerUpload(rows, workers).map(row => row.status), ['update', 'unchanged']);
+    assert.equal(changesMesWorker(workers[0], rows[0].patch), false);
+    process.env.NEXT_PUBLIC_COMPANY_CODE = 'demo';
+    const legacy = XLSX.read(await makeWorkerTemplate(options), { type: 'array' });
+    assert.equal(legacy.Workbook.Names.find(item => item.Name === 'WorkerShifts').Ref, "'입력 안내'!$E$16:$E$17");
+    assert.match((await parseWorkerWorkbook(data, options))[0].error, /근무조/);
+  });
+
   it('입력칸 서식과 11개 목록을 실제 회사의 중복 없는 참조 범위에 연결한다', async () => {
     const equipmentList = Array.from({ length: 51 }, (_, i) => ({ id: 'e' + i, name: `설비, A&B <${i}>` }));
     const data = await makeWorkerTemplate({ ...options, equipmentList, organizationChoices: [' 1공장 ', '1공장', ''] });
