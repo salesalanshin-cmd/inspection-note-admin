@@ -127,7 +127,7 @@ export default function StopEditor({ day, data, stop, plc, onClose, onReload }) 
             <input type="datetime-local" readOnly={!!plc?.automatic || !!stop?.plcId} className={field} required={!!stop?.end} {...bind('end')} />
           </label>
         </div>
-        {!stop?.end && <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
+        {!stop?.end && !plc?.automatic && !stop?.plcId && <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
           <span>종료 시각을 비우면 진행 중으로 저장합니다.</span>
           {stop?.suggestedEnd && <button type="button" className={button}
             onClick={() => setForm({ ...form, end: wall(stop.suggestedEnd) })}>다음 기록 {time(stop.suggestedEnd, date)} 적용</button>}

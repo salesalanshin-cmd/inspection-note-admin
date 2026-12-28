@@ -7,7 +7,7 @@ import {
   CalendarCheck, Camera, ChartColumn, ChartNoAxesCombined, ChevronDown, ClipboardCheck,
   ClipboardList, Clock, Database, FileCheck, FileScan, Files, History, Images, LayoutDashboard,
   Library, ListChecks, ListTodo, LogOut, Megaphone, MessageCircle, MessagesSquare,
-  ScanLine, Search, Trash2, TriangleAlert, UserRound, Users, Wrench, X,
+  ScanLine, Search, Trash2, TriangleAlert, UserRound, Users, Wrench, X, Warehouse, Gauge,
 } from 'lucide-react';
 import { fetchWaitManagerCount } from '../lib/questions';
 import { SHOW_COMPANY_NAME_IN_HEADER } from '../lib/headerBranding';
@@ -25,7 +25,8 @@ const DAILY_NAV = [
   { href: '/defects', label: '불량기록', code: '05', icon: TriangleAlert },
   { href: '/attendance', label: '근태', code: '14', icon: Clock },
   ...(process.env.NEXT_PUBLIC_COMPANY_CODE === 'dkmetal'
-    ? [{ href: '/incoming-inspections', label: '수입검사대장', code: '25', icon: ClipboardCheck }]
+    ? [{ href: '/incoming-inspections', label: '수입검사대장', code: '25', icon: ClipboardCheck },
+       { href: '/warehouse', label: '물류창고 위치 관리', code: '26', icon: Warehouse }]
     : []),
   { href: '/equipment-checks', label: '설비·생산조건 점검', code: '21', icon: Wrench },
   ...(process.env.NEXT_PUBLIC_COMPANY_CODE === 'dkmetal'
@@ -57,6 +58,8 @@ const DEV_NAV =
 
 /** 설정 — 초기 세팅 후 거의 안 봄 (접힌 그룹) */
 const SETTINGS_NAV = [
+  ...(process.env.NEXT_PUBLIC_COMPANY_CODE === 'dkmetal'
+    ? [{ href: '/casting-goals', label: '주조 기준 샷', code: '27', icon: Gauge }] : []),
   { href: '/worker-management', label: '작업자 관리', code: '07', icon: Users },
   { href: '/inspection-items', label: '점검 항목 마스터', code: '22', icon: ListTodo },
   { href: '/settings/messages', label: '메시지 관리', code: '10', icon: MessageCircle },

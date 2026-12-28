@@ -15,6 +15,12 @@ export const shiftName = key => key === 'day' ? '주간' : key === 'night' ? '�
 export const dayLabel = worker => worker.displayName && worker.displayName !== worker.name
   ? worker.displayName + ' (' + worker.name + ')' : worker.name;
 export const formatValue = (value, unit) => value == null ? '—' : value.toLocaleString('ko-KR') + unit;
+export const productionValue = m => m.value == null
+  ? ({machine:'호기 미확인',counter:'카운트 없음',tonnage:'금형 톤수 미확인',goal:'기준 샷 미등록',
+      assignment:'담당 구간 미확인',unavailable:'조회 미완료'}[m.missingReason] || '기록 없음')
+  : formatValue(m.unit==='%' ? Math.round(m.value) : m.value,m.unit);
+export const shotLine = s => formatValue(s.count,' 샷') + ' / 기준 ' + formatValue(s.goal,'') +
+  ' (' + (s.tonnage ? s.tonnage+'톤 ' : '') + (s.equipmentName || s.equipment) + ')';
 export const duration = minutes => minutes == null ? '—' : minutes < 60 ? minutes + '분'
   : Math.floor(minutes / 60) + '시간' + (minutes % 60 ? ' ' + minutes % 60 + '분' : '');
 
@@ -30,7 +36,7 @@ export function time(value, date) {
 }
 
 async function fetchPart(params,signal) {
-  const response=await fetch('/api/daybook?'+new URLSearchParams({...params,r1:'1',r14:'1'}), {signal,cache:'no-store'});
+  const response=await fetch('/api/daybook?'+new URLSearchParams({...params,r1:'1',r14:'1',r14r1:'1'}), {signal,cache:'no-store'});
   const data=await response.json();
   if(!response.ok || data.error) throw new Error(data.error || '기록을 불러오지 못했습니다.');
   return data;

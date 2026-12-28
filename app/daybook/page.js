@@ -7,7 +7,7 @@ import { addKstDays, formatKstISODate } from '../../lib/kst';
 import { toggleSortKey } from '../../lib/tableSort';
 import Review from './Review';
 import Detail from './Detail';
-import { button, dayLabel, duration, field, formatValue, labels, Notice, primary, shiftName, time, useDaybook, wall } from './ui';
+import { button, dayLabel, duration, field, formatValue, labels, Notice, primary, productionValue, shotLine, shiftName, time, useDaybook, wall } from './ui';
 
 const PAGE_SIZE = 60;
 const columns = [
@@ -45,8 +45,9 @@ async function exportRows(rows, query, warnings) {
       근태: r.clockIn || r.clockOut ? (r.estimated ? '추정' : '확인') : '',
       '근무 (분)': r.minutes, '비가동/부수작업 (분)': r.downtimeIncomplete && !r.downtimeMinutes ? null : r.downtimeMinutes, '비가동 수신': r.downtimeIncomplete?'일부 미확인':'', '가동률 (%)':r.utilizationPct,'비가동/부수작업 (%)':r.downtimePct,'중복 검토':r.pendingCount, 설비: r.equipment.join(', '),
       '다른 공정 실적':r.metrics[0].processOutputs?.filter(x=>x.process!==r.process).map(x=>x.process+' '+formatValue(x.value,x.unit)).join(' / '),
-      '생산 실적 (개)': r.metrics[0].pieces, '생산 실적 (샷)':r.metrics[0].unit==='샷'?r.metrics[0].value:null,
-      '캐비티':r.metrics[0].missingCavity?'미등록':r.metrics[0].cavities?.join(', '), 'PLC 참고 (샷)':r.metrics[0].plcShots,
+      '생산 실적 (개)': r.metrics[0].pieces, 'MES 샷':r.metrics[0].plcShots,
+      '주조 달성률 (%)':r.metrics[0].unit==='%'?r.metrics[0].value:null,
+      '호기별 기준':r.metrics[0].segments?.map(shotLine).join(' · '),
       ...Object.fromEntries(r.metrics.slice(1).map(m => [labels[m.key] + ' (' + m.unit + ')', m.value])),
       '불량 사진 건수':r.metrics[1].count,'불량 검출률 (%)':r.metrics[1].rate,'생산조건 실시':r.metrics[2].condition,
       설비점검: r.metrics[2].value == null ? '' : r.dots.equipment ? '실시' : '미실시',
@@ -54,7 +55,7 @@ async function exportRows(rows, query, warnings) {
     })) },
     { name: '세부 지표', rows: rows.flatMap(r => r.metrics.map(m => ({
       근무일: r.date, 작업자: r.displayName, '작업자 ID': r.name, 공정: r.process, 항목: labels[m.key], 측정값: m.value,
-      단위: m.unit, 내용: m.detail, '최근 4주 같은 요일 중앙값': m.median, '월초부터 일평균':m.average, '비교 인원':m.sampleSize,'순위':m.rank,'월초부터 상위 (%)': m.percent,
+      단위: m.unit, 내용: m.detail, '최근 4주 같은 요일 중앙값': m.median, '월초부터 일평균':m.average, '비교 인원':m.sampleSize,'순위':m.rank,'상위 (%)': m.percent,
       '출근일 수':m.workDays,
     }))) },
   ];
@@ -88,10 +89,10 @@ function DayTable({ rows, sort, onSort, onOpen }) {
           <td className="px-2 text-left">{day.process}</td>
           <td className="px-2 text-left text-muted">{shiftName(day.shift)}</td>
           {day.metrics.map(m => <td key={m.key} className={'px-2 ' + (m.value == null ? 'text-slate-400' : 'font-medium')}
-            title={m.detail}>{m.key==='defects'&&(m.count>0||m.value!=null)?m.count+'건 · ':''}{m.missingReason && m.value==null ? (m.incomplete?'조회 미완료':'기록 없음') : formatValue(m.value, m.unit)}
+            title={m.detail}>{m.key==='defects'&&(m.count>0||m.value!=null)?m.count+'건 · ':''}{m.key==='production' ? productionValue(m) : formatValue(m.value, m.unit)}
             {m.processOutputs?.filter(x=>x.process!==day.process).map(x=>
-              <div key={x.process} className="text-xs text-muted">{x.process} {formatValue(x.value,x.unit)}</div>)}
-            {m.missingCavity && <div className="text-xs text-warn">캐비티 미등록</div>}
+              <div key={x.process} className="text-xs text-muted">{x.process} {productionValue(x)}</div>)}
+            {m.plcShots!=null && <div className="text-xs text-muted">{formatValue(m.plcShots,' 샷')}</div>}
             {m.rank!=null&&<div className="text-xs text-accent">{m.rank}위 / {m.sampleSize}명</div>}
           </td>)}
           <td className="px-2" title={time(day.clockIn, day.date) + ' – ' + time(day.clockOut, day.date)}>{duration(day.minutes)}</td>
@@ -187,7 +188,7 @@ export default function DaybookPage() {
       </form>
       <Notice error={message || error} warnings={data?.warnings} />
       <Review queue={data?.reviewQueue} workers={workers} refresh={()=>setRevision(n=>n+1)} />
-      <p className="text-xs text-muted">순위는 월초부터 각 근무일까지의 출근일 평균입니다. 주말과 MES 휴일은 제외하며 비교 인원이 3명 미만이면 표시하지 않습니다.</p>
+      <p className="text-xs text-muted">생산은 당일 같은 공정의 2명 이상을 비교합니다. 주조는 MES 샷 달성률, 나머지 공정은 개수 기준입니다. 다른 지표는 월초부터 평일 출근일 평균을 비교하며, 3명 이상일 때 순위를 표시합니다.</p>
       <section className="overflow-hidden rounded-xl border border-border bg-surface shadow-card" aria-busy={busy || false}>
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
           <h2 className="text-sm font-bold">
@@ -210,7 +211,7 @@ export default function DaybookPage() {
           onSort={key => { setSort(toggleSortKey(sort.key, sort.dir, key)); setPage(0); }}
           onOpen={r => setSelected({ name: r.name, displayName: r.displayName, date: r.date })} />}
         <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-3 text-xs text-muted">
-          <p>최대 31일 · 검사노트 실적 기준 · 자료가 없거나 계산할 수 없는 값은 — 로 표시합니다.</p>
+          <p>최대 31일 · MES 및 검사노트 기준 · 자료가 없거나 계산할 수 없는 값은 — 로 표시합니다.</p>
           {pages > 1 && <nav aria-label="일일 기록 페이지" className="flex items-center gap-3">
             <button className={button} aria-label="이전 페이지" disabled={!current} onClick={() => setPage(current - 1)}><ChevronLeft size={16} /></button>
             {current + 1} / {pages}
