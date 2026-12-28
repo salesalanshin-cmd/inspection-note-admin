@@ -46,9 +46,9 @@ test('MES identity mapping is inspection-only and ambiguous display names cannot
  const ev=splitEvents([{worker_name:'mes',id:1,kind:'inspection'},{worker_name:'mes',id:2,kind:'production',scan:{qtyGood:5}}],resolve,{});
  assert.equal(ev.inspections[0].worker,'b');assert.equal(ev.mobileScans[0].worker,'mes');
 });
-function mockDb(extraInspections=[]) {
+function mockDb(extraInspections=[],directory=staff) {
  const audit=[];
- const tables={worker_directory:staff,daybook_mes_sync:[{options:{holidays:[],holidayYears:[2026],inspections:[{code:'A',title:'순회검사'}]},plc_at:at('18:00')}],
+ const tables={worker_directory:directory,daybook_mes_sync:[{options:{holidays:[],holidayYears:[2026],inspections:[{code:'A',title:'순회검사'}]},plc_at:at('18:00')}],
    daybook_plc:[sample],daybook_downtime:[],daybook_r1_latest:audit,
    good_reports:[{worker_name:'a',id:'g',created_at:at('15:00')}],
    daybook_source_events:[{worker_name:'a',id:'i',kind:'inspection',at:at('15:30'),title:'검사 · 순회검사'},...extraInspections],
@@ -61,6 +61,24 @@ function mockDb(extraInspections=[]) {
    return q;
  }};
 }
+test('admin logistics includes rank-excluded managers without their other records or write controls',async()=>{
+ const db=mockDb([{worker_name:'a',id:'req:one',kind:'move',at:at('12:00'),logistics:{
+   requestId:'one',mesApplied:true,action:'lot-move',toStage:'P2',lotNo:'lot1'}},
+   {worker_name:'b',id:'req:old',kind:'move',at:at('12:30')}],
+   staff.map(w=>({...w,excluded:w.worker_name==='a'})));
+ const ctx={db,companyId:'co',admin:true};
+ const p={view:'range',name:'',start:date,end:date,r1:true,r14:true,r18:true};
+ const r=await readBook(ctx,p);
+ assert.equal(r.days.find(d=>d.name==='a').logisticsEvents.length,1);
+ assert.equal(r.days.find(d=>d.name==='a').logistics.incomplete,false);
+ assert.equal(r.days.find(d=>d.name==='b').logistics.incomplete,true);
+ assert.equal(r.workers.find(w=>w.name==='a').logisticsOnly,true);
+ const day=await readBook(ctx,{...p,view:'day',name:'a'});
+ assert.equal(day.readOnly,true);
+ assert.deepEqual(day.days[0].events.map(e=>e.kind),['logistics']);
+ assert.equal(day.days[0].metrics,undefined);
+ assert.ok(!(await readBook(ctx,{...p,r18:false})).days.some(d=>d.name==='a'));
+});
 test('R1 day, month, range, inspection list, admin queue and legacy client use one tenant',async()=>{
  const ctx={db:mockDb(),companyId:'co',admin:false};
  const p={view:'day',name:'a',start:date,end:date,r1:true};

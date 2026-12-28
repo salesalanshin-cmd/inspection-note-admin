@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { Camera, History, Pencil, Plus, RefreshCw } from 'lucide-react';
 import { Reconcile } from './Review';
+import { LogisticsEntry, LogisticsSummary } from './Logistics';
 import ModalShell from '../../components/ModalShell';
 import StopEditor, { ChangeHistory } from './StopEditor';
 import { Notice, button, dayLabel, duration, formatValue, labels, primary, productionValue, shotLine, shiftName, time, useDaybook } from './ui';
@@ -47,6 +48,7 @@ function Report({ day }) {
         </div>
       </article>)}
     </section>
+    <LogisticsSummary stats={day.logistics}/>
     <details className="text-xs leading-relaxed text-muted">
       <summary className="cursor-pointer font-semibold">지표와 비교 기준</summary>
       <div className="mt-2 space-y-1 rounded-lg border border-border bg-surface p-3">
@@ -73,6 +75,8 @@ function StopInfo({ stop, date, show }) {
 }
 
 function TimelineRow({ event, date, show }) {
+  if (event.kind==='logistics' && event.logistics?.rows?.length)
+    return <li><LogisticsEntry event={event} date={date}/></li>;
   const { downtime, plc } = event;
   const tone = downtime ? 'border border-red-200 bg-dangerSoft' : plc ? 'border border-dashed border-slate-300 bg-slate-50 text-muted' : 'border border-border bg-surface';
   return <li className={'flex flex-wrap items-start gap-x-3 gap-y-1 rounded-xl p-3 sm:p-3 ' + tone}>
@@ -102,6 +106,27 @@ function TimelineRow({ event, date, show }) {
       <Camera size={16} className="absolute bottom-1 right-1 rounded bg-black/60 p-0.5 text-white" aria-hidden />
     </button>}
   </li>;
+}
+
+function EventTimeline({ day, show }) {
+  const list = rows => <ol className="space-y-2">{rows.map(event=>
+    <TimelineRow key={event.id} event={event} date={day.date} show={show}/>)}</ol>;
+  if (!day.events.length) return <p className="rounded-xl border border-border bg-surface py-8 text-center text-sm text-muted">
+    이날 저장된 기록이 없습니다.
+  </p>;
+  if (day.events.some(event=>event.kind==='logistics')) return <>
+    <p className="text-xs text-muted">→ 이동 · ▣ 보관 · 물류 이동을 펼치면 LOT별 수량과 MES 반영 상태를 확인할 수 있습니다.</p>
+    {list([...day.events].sort((a,b)=>Date.parse(a.at)-Date.parse(b.at)))}
+  </>;
+  return <div className="grid items-start gap-3 sm:grid-cols-[minmax(12rem,2fr)_3fr]">
+    {['비가동/부수작업','시각별 활동'].map((label,i)=>{
+      const rows=day.events.filter(e=>['downtime','plc'].includes(e.kind)===(i===0));
+      return <section key={label} className="min-w-0">
+        <h4 className="mb-2 text-sm font-semibold text-muted">{label} · {rows.length}건</h4>
+        {list(rows)}
+      </section>;
+    })}
+  </div>;
 }
 
 export default function Detail({ selected, onSaved, onClose }) {
@@ -145,19 +170,13 @@ export default function Detail({ selected, onSaved, onClose }) {
         {busy && <p className="p-8 text-center text-muted" role="status">하루 기록을 불러오고 있습니다…</p>}
         {!busy && !error && !day && <p className="p-8 text-center text-muted">조회할 수 있는 작업자 정보가 없습니다.</p>}
         {day && <>
-          <Report day={day} />
-          <Reconcile day={day} refresh={refresh} />
+          {day.logisticsOnly ? <LogisticsSummary stats={day.logistics}/> : <>
+            <Report day={day} />
+            <Reconcile day={day} refresh={refresh} />
+          </>}
           <section className="space-y-3">
             <h3 className="font-bold">시간순 기록 <span className="ml-1 text-sm font-medium text-muted">{day.events.length}건</span></h3>
-            {day.events.length ? <div className="grid items-start gap-3 sm:grid-cols-[minmax(12rem,2fr)_3fr]">
-              {['비가동/부수작업','시각별 활동'].map((label,i)=>{
-                const rows=day.events.filter(e=>['downtime','plc'].includes(e.kind)===(i===0));
-                return <section key={label} className="min-w-0">
-                  <h4 className="mb-2 text-sm font-semibold text-muted">{label} · {rows.length}건</h4>
-                  <ol className="space-y-2">{rows.map(event=><TimelineRow key={event.id} event={event} date={day.date} show={show} />)}</ol>
-                </section>;
-              })}
-            </div> : <p className="rounded-xl border border-border bg-surface py-8 text-center text-sm text-muted">이날 저장된 기록이 없습니다.</p>}
+            <EventTimeline day={day} show={show}/>
           </section>
         </>}
       </div>

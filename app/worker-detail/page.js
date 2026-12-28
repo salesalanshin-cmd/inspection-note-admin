@@ -2,7 +2,8 @@
 
 import { notifyAction } from '../../lib/actionFeedback';
 
-import { Suspense, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useReports } from '../../lib/useReports';
 import {
@@ -38,6 +39,40 @@ import FilterToolbar from '../../components/FilterToolbar';
 import DateRangePicker from '../../components/DateRangePicker';
 import SignedImage from '../../components/SignedImage';
 import StatCard from '../../components/StatCard';
+
+const daybookEnabled = process.env.NEXT_PUBLIC_COMPANY_CODE === 'dkmetal';
+const DayDetail = lazy(()=>import('../daybook/Detail'));
+
+function DailyRecords({ name, displayName, range }) {
+  const [date,setDate] = useState(range.end);
+  const [selected,setSelected] = useState(null);
+  const params = new URLSearchParams({ view:'logistics', date:range.end, name });
+  const fits = Date.parse(range.end)-Date.parse(range.start)<31*86400000;
+  if (fits) params.set('start',range.start);
+  return <>
+    <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface p-4">
+      <div>
+        <h2 className="font-bold">시간순 기록</h2>
+        <p className="mt-1 text-xs text-muted">생산·검사·비가동과 물류 이동을 함께 확인합니다.</p>
+      </div>
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        {name && <>
+          <input aria-label="시간순 기록 날짜" type="date" value={date} min={range.start} max={range.end}
+            onChange={event=>setDate(event.target.value)} className={inputClass+' min-h-10 min-w-0 max-w-full'}/>
+          <button type="button" disabled={!date || date<range.start || date>range.end}
+            className="min-h-10 rounded-xl bg-accent px-4 text-sm font-semibold text-white disabled:opacity-50"
+            onClick={()=>setSelected({name,displayName,date})}>하루 기록 보기</button>
+        </>}
+        <Link href={'/daybook?'+params} className="inline-flex min-h-10 items-center rounded-xl border border-border px-3 text-sm font-semibold text-accent hover:bg-accentSoft">
+          {name?'':'전원 '}{fits?'':'종료일 '}물류 이동 조회
+        </Link>
+      </div>
+    </section>
+    {selected && <Suspense fallback={<p role="status" className="text-sm text-muted">하루 기록을 불러오고 있습니다…</p>}>
+      <DayDetail selected={selected} onClose={()=>setSelected(null)} onSaved={()=>{}}/>
+    </Suspense>}
+  </>;
+}
 
 const selectClass =
   'bg-surface border border-border text-sm text-text px-4 py-2 rounded-xl focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent/20';
@@ -487,6 +522,8 @@ function WorkerDetailContent() {
           }
         />
 
+        {daybookEnabled && isDateRangeValid(dateRange) &&
+          <DailyRecords key={dateRange.start+dateRange.end+selectedName} name={selectedName} displayName={displayName} range={dateRange}/>}
         {!selectedName ? (
           <div className="rounded-xl border border-border bg-surface px-4 py-12 text-center text-sm text-muted">
             작업자를 선택하면 해당 기간의 활동 타임라인이 표시됩니다.
@@ -572,7 +609,7 @@ function WorkerDetailContent() {
 
             {groupedTimeline.length === 0 ? (
               <div className="rounded-xl border border-border bg-surface px-4 py-12 text-center text-sm text-muted">
-                선택한 근무일에 기록이 없습니다.
+                {daybookEnabled?'선택한 근무일에 사진·문서 기록이 없습니다.':'선택한 근무일에 기록이 없습니다.'}
               </div>
             ) : (
               <div className="space-y-4">

@@ -6,6 +6,7 @@ import PageHeader from '../../components/PageHeader';
 import { addKstDays, formatKstISODate } from '../../lib/kst';
 import { toggleSortKey } from '../../lib/tableSort';
 import Review from './Review';
+import { LogisticsLookup, movementCount } from './Logistics';
 import Detail from './Detail';
 import { button, dayLabel, duration, field, formatValue, labels, Notice, primary, productionValue, shotLine, shiftName, time, useDaybook, wall } from './ui';
 
@@ -33,7 +34,7 @@ function ordered(rows, { key, dir }) {
 }
 
 function recorded(day) {
-  return day.clockIn || day.clockOut || day.downtimeMinutes > 0 || day.metrics.some(m => m.value != null);
+  return day.clockIn || day.clockOut || day.downtimeMinutes > 0 || day.logistics?.day?.count>0 || day.logisticsEvents?.length>0 || day.metrics.some(m => m.value != null);
 }
 
 async function exportRows(rows, query, warnings) {
@@ -52,6 +53,8 @@ async function exportRows(rows, query, warnings) {
       '불량 사진 건수':r.metrics[1].count,'불량 검출률 (%)':r.metrics[1].rate,'생산조건 실시':r.metrics[2].condition,
       설비점검: r.metrics[2].value == null ? '' : r.dots.equipment ? '실시' : '미실시',
       '3정5S': r.metrics[4].value == null ? '' : r.dots.fives ? '실시' : '미실시',
+      '물류 이동 (건)':r.logistics?.day?.count, '물류 이동 LOT (개)':r.logistics?.day?.lots,
+      '물류 자료': r.logistics?.incomplete ? '일부 기록 미확인' : '',
     })) },
     { name: '세부 지표', rows: rows.flatMap(r => r.metrics.map(m => ({
       근무일: r.date, 작업자: r.displayName, '작업자 ID': r.name, 공정: r.process, 항목: labels[m.key], 측정값: m.value,
@@ -76,7 +79,7 @@ function DayTable({ rows, sort, onSort, onOpen }) {
             <button type="button" className="inline-flex min-h-11 items-center gap-1 px-2 font-semibold hover:text-accent"
               onClick={() => onSort(key)}>{title}{active && <Icon size={14} aria-hidden />}</button>
           </th>;
-        })}<th className="px-3"><span className="sr-only">상세</span></th></tr>
+        })}<th scope="col" className="px-3">물류 이동</th><th className="px-3"><span className="sr-only">상세</span></th></tr>
       </thead>
       <tbody className="divide-y divide-border">
         {rows.map(day => <tr key={day.date + '/' + day.name}
@@ -98,6 +101,9 @@ function DayTable({ rows, sort, onSort, onOpen }) {
           <td className="px-2" title={time(day.clockIn, day.date) + ' – ' + time(day.clockOut, day.date)}>{duration(day.minutes)}</td>
           <td className={'px-2 ' + (day.downtimeMinutes ? 'font-semibold text-danger' : 'text-muted')}>{day.downtimeIncomplete ? (day.downtimeMinutes ? duration(day.downtimeMinutes)+' · 일부 확인' : '수신 미확인') : duration(day.downtimeMinutes)}</td>
           <td className="px-2">{formatValue(day.utilizationPct,'%')}</td>
+          <td className="px-3">{movementCount(day.logistics?.day)}
+            {day.logistics?.incomplete && <div className="text-xs text-warn">일부 기록 미확인</div>}
+          </td>
           <td className="pr-3 text-muted"><ChevronRight size={16} aria-hidden /></td>
         </tr>)}
       </tbody>
@@ -113,6 +119,7 @@ export default function DaybookPage() {
   const [page, setPage] = useState(0);
   const [selected, setSelected] = useState(null);
   const [activeOnly, setActiveOnly] = useState(false);
+  const [movements, setMovements] = useState(false);
   const [message, setMessage] = useState('');
   const [exporting, setExporting] = useState(false);
   const [workers, setWorkers] = useState([]);
@@ -120,16 +127,23 @@ export default function DaybookPage() {
 
   useEffect(() => {
     const search = new URLSearchParams(window.location.search);
+    const valid = d => /^\d{4}-\d\d-\d\d$/.test(d) && Number.isFinite(Date.parse(d)) && formatKstISODate(d)===d;
     const date = search.get('date');
-    const valid = /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(Date.parse(date)) && formatKstISODate(date) === date;
-    const start = valid ? date : formatKstISODate(new Date());
-    setForm({ start, end: start, name: '' });
-    setQuery({ view: 'range', start, end: start });
+    const end = valid(date) ? date : formatKstISODate(new Date());
+    const since = search.get('start');
+    const logistics = search.get('view')==='logistics';
+    const start = logistics && valid(since) && since<=end && Date.parse(end)-Date.parse(since)<31*86400000 ? since : end;
+    const name = logistics ? search.get('name') || '' : '';
+    setMovements(logistics);
+    setForm({ start, end, name });
+    setQuery({ view: 'range', start, end, ...(name && {name}) });
   }, []);
   useEffect(() => {
     if (data?.workers) setWorkers([...data.workers].sort((a,b) => collator.compare(dayLabel(a), dayLabel(b))));
   }, [data]);
-  const rows = useMemo(() => ordered((data?.days || []).filter(r => !activeOnly || recorded(r)), sort), [data, sort, activeOnly]);
+  const dailyWorkers = useMemo(()=>workers.filter(w=>!w.logisticsOnly),[workers]);
+  const rows = useMemo(() => ordered((data?.days || []).filter(r => !r.logisticsOnly && (!activeOnly || recorded(r))), sort), [data, sort, activeOnly]);
+  const openDay = ({name,displayName,date}) => setSelected({name,displayName,date});
   const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
   const current = Math.min(page, pages - 1);
   function search(next) {
@@ -159,18 +173,27 @@ export default function DaybookPage() {
   }
   return <>
     <PageHeader eyebrow="일일 실적" title="작업자별 일일 기록"
-      description="작업자를 선택하면 하루의 검사 기록과 비가동/부수작업 내역을 시간순으로 볼 수 있습니다."
-      actions={<button type="button" className={button} onClick={download} disabled={!rows.length || exporting}>
+      description="작업자의 하루를 시간순으로 보거나 목적지별로 물류 이동을 조회합니다."
+      actions={!movements && <button type="button" className={button} onClick={download} disabled={!rows.length || exporting}>
         <Download size={16} />{exporting ? '엑셀 준비 중' : '엑셀 내보내기'}
       </button>} />
     <main className="space-y-4 p-4 sm:p-6 lg:p-8">
+      <div role="group" aria-label="기록 종류" className="flex w-fit gap-1 rounded-xl border border-border bg-surface p-1 text-sm font-semibold">
+        {['일일 기록','물류 이동'].map((text,i)=><button type="button" key={text} aria-pressed={movements===!!i}
+          className={'min-h-10 rounded-lg px-4 '+(movements===!!i?'bg-accent text-white':'text-muted hover:bg-surface2')}
+          onClick={()=>{
+            if (!i && workers.some(w=>w.logisticsOnly && (w.name===form.name || w.name===query?.name)))
+              search({start:query.start,end:query.end,name:''});
+            setMovements(!!i);
+          }}>{text}</button>)}
+      </div>
       <form className="flex flex-wrap items-end gap-3 rounded-xl border border-border bg-surface p-4 shadow-card"
         onSubmit={e => { e.preventDefault(); search(form); }}>
         <label className="grid min-w-0 flex-1 gap-1 text-xs font-semibold text-muted sm:max-w-xs">
           작업자
           <select className={field} value={form.name} onChange={e => setForm({ ...form, name: e.target.value })}>
             <option value="">전체 작업자</option>
-            {workers.map(w => <option key={w.name} value={w.name}>{dayLabel(w)}</option>)}
+            {(movements?workers:dailyWorkers).map(w => <option key={w.name} value={w.name}>{dayLabel(w)}</option>)}
           </select>
         </label>
         <div className="grid w-full grid-cols-2 gap-2 sm:w-auto">
@@ -187,7 +210,9 @@ export default function DaybookPage() {
         <button type="submit" className={primary} disabled={busy}><Search size={16} />조회</button>
       </form>
       <Notice error={message || error} warnings={data?.warnings} />
-      <Review queue={data?.reviewQueue} workers={workers} refresh={()=>setRevision(n=>n+1)} />
+      {movements ? <LogisticsLookup query={query} days={data?.days}
+        busy={busy} error={error} onOpen={openDay} refresh={()=>setRevision(n=>n+1)}/> : <>
+      <Review queue={data?.reviewQueue} workers={dailyWorkers} refresh={()=>setRevision(n=>n+1)} />
       <p className="text-xs text-muted">생산은 당일 같은 공정의 2명 이상을 비교합니다. 주조는 MES 샷 달성률, 나머지 공정은 개수 기준입니다. 다른 지표는 월초부터 평일 출근일 평균을 비교하며, 3명 이상일 때 순위를 표시합니다.</p>
       <section className="overflow-hidden rounded-xl border border-border bg-surface shadow-card" aria-busy={busy || false}>
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
@@ -209,7 +234,7 @@ export default function DaybookPage() {
           {busy ? '일일 기록을 불러오고 있습니다…' : error ? '조회에 실패했습니다.' : '조회 조건에 맞는 기록이 없습니다.'}
         </div> : <DayTable rows={rows.slice(current * PAGE_SIZE, (current + 1) * PAGE_SIZE)} sort={sort}
           onSort={key => { setSort(toggleSortKey(sort.key, sort.dir, key)); setPage(0); }}
-          onOpen={r => setSelected({ name: r.name, displayName: r.displayName, date: r.date })} />}
+          onOpen={openDay} />}
         <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-3 text-xs text-muted">
           <p>최대 31일 · MES 및 검사노트 기준 · 자료가 없거나 계산할 수 없는 값은 — 로 표시합니다.</p>
           {pages > 1 && <nav aria-label="일일 기록 페이지" className="flex items-center gap-3">
@@ -219,6 +244,7 @@ export default function DaybookPage() {
           </nav>}
         </footer>
       </section>
+      </>}
     </main>
     {selected && <Detail selected={selected} onClose={() => setSelected(null)} onSaved={() => setRevision(r => r + 1)} />}
   </>;
