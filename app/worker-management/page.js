@@ -326,6 +326,10 @@ export default function WorkerManagementPage() {
           </div>
         )}
         {formError && <div className="rounded-xl bg-dangerSoft px-3 py-2 text-sm text-danger" role="alert">{formError}</div>}
+        <p id="worker-korean-help" className="text-xs leading-relaxed text-muted">
+          <strong className="font-semibold text-text">국적과 관계없이 한글 표시</strong>
+          {' · '}체크한 계정으로 로그인하면 작업자를 바꿔도 앱이 한글로 표시됩니다. 해제하면 기존 언어 설정을 따릅니다.
+        </p>
         <WorkerGrid names={tableNames} directoryMap={directoryMap} saving={saving} disabled={bulkSaving} updates={updates?.rows}
           selected={selectedNames} toggle={toggleSelect} allSelected={allVisibleSelected} toggleAll={toggleSelectAllVisible}
           onSave={upsertWorker} options={options} emptyLabel={everyNames.length ? '조건에 맞는 작업자가 없습니다.' : '등록된 작업자가 없습니다.'} />

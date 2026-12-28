@@ -2,6 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { changesMesWorker, createWorkerChanges, planWorkerUpload, queueWorkerWrite, saveWorkerBatch } from '../lib/workerChanges.js';
 
+test('Korean UI preference is account-scoped and never resets the regular language or sends MES updates', () => {
+  const current = { worker_name:'A', lang:'th', nationality:'태국', force_korean:true };
+  assert.equal(changesMesWorker(current,{force_korean:false}), false);
+  assert.equal(changesMesWorker({...current,force_korean:false},{force_korean:true}),false);
+  assert.equal(createWorkerChanges('B',{lang:'vi',force_korean:true}).force_korean,true);
+  const [update] = planWorkerUpload([{rowNumber:1,name:'A',patch:{lang:'vi'}}],[current]);
+  assert.deepEqual(update.patch,{lang:'vi'});
+  assert.deepEqual({...current,...update.patch},{...current,lang:'vi',force_korean:true});
+});
+
 const data = [
   { worker_name: '김가람', organization: 'A', lang: 'ko', handles_fives: true },
   { worker_name: '이보람', excluded: true },

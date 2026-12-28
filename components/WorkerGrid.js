@@ -80,8 +80,9 @@ function CellSelect({ name, label, value, options, disabled, save, column }) {
 }
 
 const shifts = [{ value: '', label: hasExplicitAutoShift() ? '미지정' : '자동 판단' }, ...workerShiftChoices()];
-const labels = ['작업자 / 표시 이름', ...(trackUpdates ? ['앱 업데이트 (KST)'] : []), '역할 / 근무조', '조직 / 공정', '국적 / 사용 언어', '담당 설비 / 업무', '연락처 / 메모', '집계 / 관리'];
-const widths = ['w-[12rem]', ...(trackUpdates ? ['w-[10rem]'] : []), 'w-[7.5rem]', 'w-[9rem]', 'w-[9rem]', 'w-[16rem]', 'w-[12rem]', 'w-[7rem]'];
+const koreanLabel = '국적과 관계없이 한글 표시';
+const labels = ['작업자 / 표시 이름', ...(trackUpdates ? ['앱 업데이트 (KST)'] : []), '역할 / 근무조', '조직 / 공정', '국적 / 사용 언어', koreanLabel, '담당 설비 / 업무', '연락처 / 메모', '집계 / 관리'];
+const widths = ['w-[12rem]', ...(trackUpdates ? ['w-[10rem]'] : []), 'w-[7.5rem]', 'w-[9rem]', 'w-[9rem]', 'w-[7rem]', 'w-[16rem]', 'w-[12rem]', 'w-[7rem]'];
 
 const WorkerRow = memo(function WorkerRow({
   name, row, saving, disabled, selected, toggle, onSave, options, month, update,
@@ -134,8 +135,17 @@ const WorkerRow = memo(function WorkerRow({
         <td className={cell}><div className={pair}>
           <CellText {...common} column="nationality" value={row?.nationality} label="국적" list="grid-nationality" />
           <CellSelect {...common} column="lang" label="사용 언어" value={lang} options={WORKER_LANGS} />
-          {lang === 'ko' && suggested && <span className="text-xs text-warn">{workerLangLabel(suggested)} 권장</span>}
+          {!row?.force_korean && lang === 'ko' && suggested && <span className="text-xs text-warn">{workerLangLabel(suggested)} 권장</span>}
         </div></td>
+        <td className={cell + ' col-span-2 max-md:order-1 md:align-middle'}>
+          <label className="flex min-h-11 items-center gap-2 rounded-lg text-sm font-medium hover:bg-accentSoft md:justify-center">
+            <input type="checkbox" title={koreanLabel} aria-label={name + ' ' + koreanLabel}
+              aria-describedby="worker-korean-help" checked={row?.force_korean === true}
+              className="h-5 w-5 shrink-0 accent-accent disabled:opacity-60" disabled={disabled || saving}
+              onChange={event => save({ force_korean: event.target.checked })} />
+            <span className="md:hidden">{koreanLabel}</span>
+          </label>
+        </td>
         <td className={cell + ' col-span-2 max-md:order-1'}><div className={pair}>
           <CellSelect {...common} disabled={disabled || !!options.equipmentError} column="default_equipment_id"
             label="담당 설비" value={equipment} options={choices} />
@@ -197,11 +207,11 @@ export default function WorkerGrid({ names, directoryMap, saving, disabled, sele
     <div className="overflow-auto rounded-xl border border-border bg-surface shadow-card md:max-h-[max(55vh,25rem)]">
       {[['grid-nationality', options.nationalityChoices], ['grid-process', options.processChoices], ['grid-organization', options.organizationChoices]].map(([id, choices]) =>
         <datalist key={id} id={id}>{choices.map(value => <option key={value} value={value} />)}</datalist>)}
-      <table className={'block w-full text-left text-sm md:table md:table-fixed ' + (trackUpdates ? 'md:min-w-[82.5rem]' : 'md:min-w-[72.5rem]')}>
+      <table className={'block w-full text-left text-sm md:table md:table-fixed ' + (trackUpdates ? 'md:min-w-[89.5rem]' : 'md:min-w-[79.5rem]')}>
         <thead className="sticky top-0 z-20 hidden bg-surface2 text-xs text-muted md:table-header-group">
           <tr>{labels.map((label, index) =>
             <th key={label} className={widths[index] + ' border-b border-border px-2 py-3 font-medium ' +
-              (index === 0 ? 'sticky left-0 z-10 bg-surface2 pl-3' : '')}>
+              (index === 0 ? 'sticky left-0 z-10 bg-surface2 pl-3' : label === koreanLabel ? 'break-keep text-center' : '')}>
               {index === 0 && <input type="checkbox" checked={allSelected} disabled={disabled || !names.length}
                 onChange={toggleAll} aria-label="현재 목록 전체 선택" className="mr-2 h-4 w-4 align-middle accent-accent" />}
               {label}

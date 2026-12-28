@@ -23,6 +23,9 @@ export default function WorkerRegistrationModal({ initialName, directory, option
   const [match] = useMemo(() => classifyWorkerImport([{ name }], directory), [name, directory]);
   const restoring = match.status === 'restore';
   const existing = match.existing;
+  // Switching to a previously hidden account should show its own saved preference.
+  const account = existing?.worker_name ?? null;
+  const forceKorean = form.korean?.account === account ? form.korean.checked : existing?.force_korean === true;
   const disabled = !name || name.length > 100 || match.status === 'duplicate' || saving;
   const warnings = name ? workerAddWarnings({
     nationality: form.nationality.trim() || existing?.nationality,
@@ -63,10 +66,12 @@ export default function WorkerRegistrationModal({ initialName, directory, option
     setError('');
     try {
       if (restoring) {
-        await onSave(existing.worker_name, existing, buildRestorePatch(form));
+        const patch = buildRestorePatch(form);
+        if (forceKorean !== (existing.force_korean === true)) patch.force_korean = forceKorean;
+        await onSave(existing.worker_name, existing, patch);
       } else {
         const { worker_name, company_id, ...patch } = buildNewWorkerRow(form);
-        await onSave(worker_name, null, { ...patch, phone_number: form.phone.trim() });
+        await onSave(worker_name, null, { ...patch, phone_number: form.phone.trim(), force_korean: forceKorean });
       }
       onClose();
       notifyAction(restoring ? '작업자를 복원했습니다.' : '작업자를 등록했습니다.');
@@ -108,6 +113,17 @@ export default function WorkerRegistrationModal({ initialName, directory, option
                 {WORKER_LANGS.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
               </select>
             </label>
+            <div className="col-span-full rounded-lg bg-surface2 px-3 py-2">
+              <label className="flex min-h-8 items-center gap-2 text-sm font-semibold">
+                <input type="checkbox" className="h-5 w-5 shrink-0 accent-accent" aria-describedby="register-korean-help"
+                  checked={forceKorean} disabled={match.status === 'duplicate'}
+                  onChange={event => change('korean', { account, checked: event.target.checked })} />
+                국적과 관계없이 한글 표시
+              </label>
+              <p id="register-korean-help" className="pl-7 text-xs leading-relaxed text-muted">
+                이 계정으로 로그인하면 작업자를 바꿔도 앱이 한글로 표시됩니다. 해제하면 기존 언어 설정을 따릅니다.
+              </p>
+            </div>
             {textField('organization', '조직', options.organizationChoices)}
             {textField('process', '공정', options.processChoices)}
             <label className={label}>
