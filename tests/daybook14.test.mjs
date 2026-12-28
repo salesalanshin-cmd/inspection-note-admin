@@ -82,6 +82,32 @@ test('casting maps an unassigned shift through inspection or worklog; a differen
     assert.equal(buildDays({...data,...source},{...context,casting:{periods:[other]}}).days[0].metrics[0].missingReason,'assignment');
   }
 });
+test('exact confirmed shift photo plus the connected machine card resolves missing tonnage, without losing short MES runs',()=>{
+  const p={...periods[0],workers:[],tonnage:null,count:170,allowToolLookup:true};
+  const card={equipment:'DC1',item:'X-1',tonnage:650};
+  const photo={id:'x',worker_name:'A',status:'active',captured_at:time('09:15'),
+    inspection_headers:{equipment_code:'DC1',kind:'equipment_check',part_no:' x-1 ',round_status:'confirmed'}};
+  const other=(changes)=>({...photo,id:'y',inspection_headers:{...photo.inspection_headers,...changes}});
+  const output=(rows=[p],photos=[photo],cards=[card],failures=[],ctx={})=>
+    buildDays({...data,inspection_photos:photos},{...query,casting:{...casting,periods:rows,toolGoals:cards},...ctx},failures).days[0].metrics[0];
+  const m=output();
+  assert.deepEqual([m.value,m.plcShots,m.segments[0].tonnage,m.segments[0].tonnageSource],[10,170,650,'inspection']);
+  const direct={...p,workers:['A'],count:1,tonnage:650,tonnageSource:'item'};
+  const combined=output([{...p,count:80},direct,{...p,count:89}]);
+  assert.deepEqual([combined.value,combined.plcShots,combined.segments.length,combined.segments[0].tonnageSource],[10,170,1,'inspection']);
+  assert.equal(output([p,{...direct,workers:['B']}]).value,null);
+  assert.equal(output([p,direct,{...direct,workers:['B']}]).plcShots,1);
+  assert.equal(output([p,{...direct,tonnage:350}]).plcShots,1);
+  assert.equal(output([p,direct],[photo,{...photo,id:'b',worker_name:'B'}]).plcShots,1);
+  for (const m of [output([{...p,mold:'M'}]),output([{...p,allowToolLookup:undefined}]),output([{...p,toolConflict:true}]),
+    output([{...p,item:'X-10'}]),output([p],[photo,other({part_no:'X-2'})]),output([p],[other({round_status:'open'})]),
+    output([p],[other({round_status:'cancelled',is_completed:true})]),output([p],[{...photo,captured_at:time('21:00')}]),
+    output([p],[photo],[{...card,equipment:'DC2'}]),output([p],[photo],[card,{...card,tonnage:350}]),
+    output([p],[photo],[card],['inspection_photos']),output([p],[photo],[card],[],{mobileScans:[scan('other','A',2,'X-2')]})]) {
+    assert.equal(m.value,null);
+    assert.equal(m.segments[0]?.tonnage??null,null);
+  }
+});
 test('multiple processes on one day preserve units and primary process',()=>{
   const mobileScans=[...scans,scan('GR','A',1800,'P',{process:'GR'})];
   const day=buildDays(data,{...query,mobileScans}).days[0];
