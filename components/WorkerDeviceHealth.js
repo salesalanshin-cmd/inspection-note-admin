@@ -5,6 +5,7 @@ import { RefreshCw } from 'lucide-react';
 import { belowMinimum, validPolicy, workerDeviceRows } from '../lib/inspection/deviceHealth';
 import { deviceUpdate, matchesUpdate } from '../lib/inspection/deviceUpdates';
 import { UpdateBadge } from './WorkerUpdates';
+import WorkerMesErrors from './WorkerMesErrors';
 
 const api = '/api/workers/devices';
 const button = 'rounded border border-border px-2 py-1 text-sm hover:bg-surface2 disabled:opacity-50';
@@ -56,6 +57,7 @@ function Minimum({platform, current, releases, save, busy}) {
 
 export function useWorkerDevices(track) {
   const [open,setOpen] = useState(false);
+  const [errorDevice,setErrorDevice] = useState(null);
   const [state,setState] = useState(null);
   const [tick,setTick] = useState(0);
   const [loading,setLoading] = useState(track);
@@ -70,7 +72,7 @@ export function useWorkerDevices(track) {
       .finally(() => {if (!c.signal.aborted) setLoading(false);});
     return () => c.abort();
   },[active,tick]);
-  return { track, open, setOpen, state, loading, error, tick, refresh: () => setTick(n => n+1) };
+  return { track, open, setOpen, state, loading, error, tick, errorDevice, setErrorDevice, refresh: () => setTick(n => n+1) };
 }
 
 export default function WorkerDeviceHealth({names, health}) {
@@ -143,6 +145,8 @@ export default function WorkerDeviceHealth({names, health}) {
                   <td className={td}><div className="flex flex-wrap gap-2"><button className={button} disabled={busy || d.requested}
                     title={d.requested?'요청 '+stamp(d.requested_at):'다음 접속 때 최근 진단 받기'}
                     onClick={() => save({action:'request',id:d.id})}>{d.requested?'수신 대기':'진단 요청'}</button>
+                    {track && <button type="button" className={button+' text-accent'} aria-haspopup="dialog"
+                      onClick={() => health.setErrorDevice(d.id)}>MES 통신 오류 이력</button>}
                     {d.received_at && <button className={button} onClick={() => {setDetail(null);setDetailId(detailId===d.id?null:d.id);}}>
                       {detailId===d.id?'닫기':'최근 진단'}</button>}</div>
                     {detailId===d.id && detail?.id===d.id && <div className="mt-2">
@@ -160,5 +164,7 @@ export default function WorkerDeviceHealth({names, health}) {
         </details>
       </>}
     </>}
+    {track && health.errorDevice!=null && <WorkerMesErrors devices={state?.devices || []}
+      initialDevice={health.errorDevice} onClose={() => health.setErrorDevice(null)} />}
   </section>;
 }

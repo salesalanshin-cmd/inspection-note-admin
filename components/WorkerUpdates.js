@@ -1,6 +1,6 @@
 'use client';
 
-import { RefreshCw } from 'lucide-react';
+import { History, RefreshCw } from 'lucide-react';
 import { toKstDate } from '../lib/kst';
 
 const statuses = {
@@ -55,6 +55,10 @@ export default function WorkerUpdates({ health, platform, setPlatform, filter, s
         value={platform} onChange={event => { setPlatform(event.target.value); if (filter === 'none') setFilter(''); }}>
         <option value="">전체 기기</option><option value="android">안드로이드</option><option value="ios">아이폰</option>
       </select>
+      <button type="button" aria-haspopup="dialog" onClick={() => health.setErrorDevice('')}
+        className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-border px-2.5 text-sm font-medium text-accent hover:bg-accentSoft">
+        <History size={15} aria-hidden="true" />MES 통신 오류 이력
+      </button>
       <div className="ml-auto flex items-center gap-2">
         <span className="text-xs text-muted" role="status">{loading ? '조회 중…' : state ? time(state.checkedAt) + ' KST 기준' : ''}</span>
         <button type="button" disabled={loading} onClick={refresh} aria-label="앱 업데이트 상태 새로고침"
