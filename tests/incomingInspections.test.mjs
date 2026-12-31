@@ -240,7 +240,8 @@ test('supplier OCR requires a recent MES signature over the exact slot 7 object 
   const mock={messages:{create:async query=>{
     calls++;
     assert.equal(query.messages[0].content[0].source.data,bytes.toString('base64'));
-    return {stop_reason:'end_turn',content:[{type:'text',text:'{"document":"supplier_certificate","measurements":[]}'}]};
+    assert.equal(query.tool_choice.name,'report_measured_values');
+    return {stop_reason:'tool_use',content:[{type:'tool_use',name:query.tool_choice.name,input:{document:'supplier_certificate',measurements:[]}}]};
   }}};
   assert.deepEqual(await readCertificate(ref,client,mock,'dummy',b=>b),[]);
   await assert.rejects(readCertificate({...ref,hash:'0'.repeat(64)},client,mock,'dummy',b=>b));
