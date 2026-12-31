@@ -18,6 +18,9 @@ function isPublicPath(pathname) {
     return true;
   }
 
+  // Only this server-to-server POST authenticates with a short-lived MES signature.
+  if (path === '/api/incoming-inspections/supplier-ocr') return true;
+
   // 앱 API — 라우트 내부에서 세션 또는 x-company-key 검증
   // ★ /api/ask 와 동일한 startsWith 패턴 (정확한 일치만 쓰지 않음)
   if (path === '/api/ask' || path.startsWith('/api/ask/')) return true;

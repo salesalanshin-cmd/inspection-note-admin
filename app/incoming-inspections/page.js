@@ -5,8 +5,9 @@ import { Camera, ChevronLeft, ChevronRight, FileSpreadsheet, ImageOff, LoaderCir
 import PageHeader from '../../components/PageHeader';
 import { addKstDays, formatKstISODate } from '../../lib/kst';
 import {
-  kinds, kindName, slots, slotName, photoUrl, pageSize, initialSearch, listQuery,
+  kinds, kindName, slots, slotName, photoUrl, pageSize, initialSearch, listQuery, linkedReceipt,
   receiptStatus, judgment, captureTime, collectReceipts, receiptSheets,
+  isOutsourceReturn, photoSlots, returnLot, receiptPlant, lotSource, measurementSource,
 } from '../../lib/incomingInspections';
 import PhotoViewer from './PhotoViewer';
 
@@ -27,8 +28,13 @@ function Filters({apply,busy,query}) {
   const [form,setForm]=useState(empty);
   const [expanded,setExpanded]=useState(false);
   const [warning,setWarning]=useState('');
-  useEffect(()=>{setForm(initialSearch());},[]);
+  useEffect(()=>{setForm({...initialSearch(),...(linkedReceipt(window.location.hash)||{})});},[]);
   function submit(next) {
+    if (next.documentId) {
+      next={...next};
+      delete next.documentId;
+    }
+    if (window.location.hash.startsWith('#receipt=')) window.history.replaceState(null,'',window.location.pathname);
     try {listQuery(next);}catch(e){setWarning(e.message);return;}
     setWarning('');setForm(next);setExpanded(false);apply(next);
   }
@@ -83,11 +89,23 @@ function Tile({row,n,open}) {
   const p=row.photos.find(x=>x.slot===n);
   const [failed,setFailed]=useState(false);
   const label=slotName(row,n);
-  const info=p?[label,captureTime(p.at),p.worker].filter(Boolean).join(' · '):label+' 미등록';
+  if (isOutsourceReturn(row) && n===6) {
+    const lot=returnLot(row), source=lotSource(row.outsourceReturn);
+    return <div className="col-span-2 grid min-w-0 grid-cols-1 content-start gap-1.5 md:col-span-1" aria-label={label}>
+      <div className="relative flex aspect-[2/1] w-full min-w-0 flex-col items-center justify-center gap-0.5 rounded-lg border border-accent/30 bg-accentSoft px-0.5 pb-1 pt-5 text-center text-xs text-accent md:aspect-square">
+        <span className="absolute left-1 top-1 grid h-5 w-5 place-items-center rounded bg-accent font-bold text-white">6</span>
+        <b className="max-w-full break-all">{lot||'확정 전'}</b>
+        {source && <span className="max-w-full">{source}</span>}
+      </div>
+      <span className="text-xs font-semibold leading-snug">{label}</span>
+    </div>;
+  }
+  const emptyLabel=isOutsourceReturn(row) && n===7 ? '선택' : '미등록';
+  const info=p?[label,captureTime(p.at),p.worker].filter(Boolean).join(' · '):label+' '+emptyLabel;
   return <button type="button" title={info} aria-label={n+'번 '+info} disabled={!p}
     onClick={()=>open(row,n)} className="group grid min-w-0 content-start gap-1.5 text-left disabled:cursor-default">
     <span className={'relative grid aspect-square w-full place-items-center overflow-hidden rounded-lg border bg-surface2 '+(p?'border-border group-hover:border-accent':'border-dashed border-border')}>
-      {!p?<span className="text-xs text-muted">미등록</span>:failed||!p.ref?
+      {!p?<span className="text-xs text-muted">{emptyLabel}</span>:failed||!p.ref?
         <span className="grid justify-items-center gap-1 text-xs text-warn"><ImageOff size={18}/>조회 실패</span>:
         <img alt={label} src={photoUrl(row,p,'thumb')} loading="lazy" decoding="async"
           onError={()=>setFailed(true)} className="absolute inset-0 h-full w-full object-cover transition-transform group-hover:scale-105"/>}
@@ -97,8 +115,40 @@ function Tile({row,n,open}) {
   </button>;
 }
 
+function amount(value,unit) {
+  return value==null || value==='' || !Number.isFinite(Number(value)) ? '—' :
+    [Number(value).toLocaleString('ko-KR',{maximumFractionDigits:6}),unit].filter(Boolean).join(' ');
+}
+
+function ReturnDetails({data,unit,actual}) {
+  const facts=[
+    ['입고 공장',receiptPlant(data)],['외주 업체',data.vendorName],['외주 출고일시 (KST)',captureTime(data.sentAt)],
+    ['입고 전 외주 재고',amount(data.externalQuantity,unit)],['입고 예정 수량',amount(data.quantity,unit)],['실제 입고 수량',actual],
+  ];
+  return <section aria-label="외주품 입고 상세" className="border-b border-border bg-surface2 px-4 py-3 sm:px-5">
+    <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-3 xl:grid-cols-6">
+      {facts.map(([label,value])=><div key={label}>
+        <dt className="text-xs text-muted">{label}</dt>
+        <dd className="mt-0.5 font-semibold tabular-nums">{value||'—'}</dd>
+      </div>)}
+    </dl>
+    {data.movedQuantity!=null && <p className="mt-2 text-sm text-muted">재고 이동 수량 {amount(data.movedQuantity,unit)}</p>}
+    {data.measurements?.length>0 && <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border pt-3 text-sm">
+      <h3 className="mr-1 font-semibold">측정값</h3>
+      {data.measurements.map((m,i)=><div key={i} className="inline-flex max-w-full flex-wrap items-center gap-1.5 rounded-lg border border-border bg-surface px-2 py-1">
+        <span>{m.name}</span>
+        <b className="tabular-nums">{m.value==null||m.value===''?'':[m.value,m.unit].filter(v=>v!=null && v!=='').join(' ')}</b>
+        <span className="text-xs text-muted">{measurementSource(m)}</span>
+      </div>)}
+    </div>}
+  </section>;
+}
+
 function Entry({row:r,open}) {
-  const qty=r.quantity==null?'—':[Number(r.quantity).toLocaleString('ko-KR',{maximumFractionDigits:6}),r.unit].filter(Boolean).join(' ');
+  const qty=amount(r.quantity,r.unit);
+  const data=isOutsourceReturn(r) ? r.outsourceReturn : null;
+  const numbers=photoSlots(r);
+  const photos=r.photos.filter(p=>numbers.includes(p.slot));
   const status=r.status==='RECEIPT'?'bg-goodSoft text-good':r.status==='RETURN'?'bg-dangerSoft text-danger':'bg-warnSoft text-warn';
   const workers=Array.from(new Set(r.photos.map(p=>p.worker).filter(Boolean))).join(', ');
   return <article className="rounded-xl border border-border bg-surface shadow-card">
@@ -107,20 +157,24 @@ function Entry({row:r,open}) {
       <span className="text-sm font-bold text-accent">{kindName(r.kind)}</span>
       <span className={'rounded-md px-2 py-0.5 text-xs font-bold '+status}>{receiptStatus(r.status)}</span>
       <span className={'text-sm font-semibold '+(r.judgment==='fail'?'text-danger':'text-muted')}>판정 {judgment(r)}</span>
+      {data?.quantityMismatch && <span className="rounded-md bg-warnSoft px-2 py-0.5 text-xs font-bold text-warn">수량 차이</span>}
+      {data?.locationMismatch && <span className="rounded-md bg-dangerSoft px-2 py-0.5 text-xs font-bold text-danger">위치 불일치</span>}
+      {data?.manual && <span className="rounded-md bg-accentSoft px-2 py-0.5 text-xs font-bold text-accent">수기 입력</span>}
       <button type="button" className="ml-auto inline-flex min-h-8 items-center gap-1.5 text-sm font-bold text-accent hover:underline"
-        onClick={()=>open(r,r.photos[0]?.slot)} disabled={!r.photos.length}><Camera size={17}/>사진 {r.photos.length}/7</button>
+        onClick={()=>open(r,photos[0]?.slot)} disabled={!photos.length}><Camera size={17}/>사진 {photos.length}/{numbers.length}</button>
     </header>
+    {data && <ReturnDetails data={data} unit={r.unit} actual={qty}/>}
     <div className="grid items-start gap-4 p-4 sm:p-5 xl:grid-cols-[16rem_minmax(0,1fr)] 2xl:grid-cols-[19rem_minmax(0,1fr)]">
       <div className="min-w-0">
         <h2 className="mb-1 text-lg font-bold">{r.itemCode||'품번 미지정'} <span className="text-sm font-normal text-muted">{r.itemName}</span></h2>
         <dl className="mt-2 grid gap-x-4 gap-y-1 text-sm sm:grid-cols-2 xl:grid-cols-1">
-          {[['당사 LOT',r.lot],['공급사 LOT',r.supplierLot],['공급사',r.supplier],['입고 수량',qty],[r.worker?'작업자':'촬영자',r.worker||workers],...(r.receiptId?[['입고번호',r.receiptId]]:[])].map(([name,value])=>
+          {[['당사 LOT',r.lot],['공급사 LOT',r.supplierLot],['공급사',r.supplier],...(data?[]:[['입고 수량',qty]]),[r.worker?'작업자':'촬영자',r.worker||workers],...(r.receiptId?[['입고번호',r.receiptId]]:[])].map(([name,value])=>
             <div key={name} className="grid grid-cols-[5.4rem_minmax(0,1fr)] gap-1">
               <dt className="text-muted">{name}</dt><dd className={name==='당사 LOT'?'font-bold':''}>{value||'—'}</dd>
             </div>)}
         </dl>
       </div>
-      <div className="grid min-w-0 grid-cols-4 gap-x-2 gap-y-4 sm:grid-cols-7 2xl:gap-x-3">
+      <div className={'grid min-w-0 grid-cols-4 gap-x-2 gap-y-4 2xl:gap-x-3 '+(isOutsourceReturn(r)?'md:grid-cols-7':'sm:grid-cols-7')}>
         {slots.map(n=><Tile key={r.photos.find(p=>p.slot===n)?.ref||n} row={r} n={n} open={open}/>)}
       </div>
     </div>
@@ -138,7 +192,7 @@ export default function IncomingPage() {
   const list=useRef(null);
   const ready=process.env.NEXT_PUBLIC_COMPANY_CODE==='dkmetal';
   const busy=!data&&!error;
-  useEffect(()=>{if(ready)setQuery({...initialSearch(),offset:0,limit:pageSize});},[ready]);
+  useEffect(()=>{if(ready)setQuery({...initialSearch(),...(linkedReceipt(window.location.hash)||{}),offset:0,limit:pageSize});},[ready]);
   useEffect(()=>{
     if(!query)return;
     const abort=new AbortController();
@@ -191,6 +245,7 @@ export default function IncomingPage() {
         </select>
         {paging}
       </div>
+      {query?.documentId && <p className="text-sm text-muted">MES 성적서에 연결된 입고 건입니다. 조회 버튼을 누르면 같은 날짜의 다른 입고 건도 볼 수 있습니다.</p>}
       {query?.kind==='UN'&&<p className="text-sm text-muted">원재료와 구매품 중 구분이 확정되지 않은 작성 중 기록입니다.</p>}
       {error?<div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl bg-warnSoft p-5 text-warn">{error}
         <button onClick={()=>apply(query,query.offset)} className={button}>다시 조회</button></div>:

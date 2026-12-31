@@ -2,10 +2,9 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Download, ImageOff, LoaderCircle, Minus, Plus, X } from 'lucide-react';
-import { kindName, photoUrl, slotName } from '../../lib/incomingInspections';
+import { isOutsourceReturn, kindName, photoSlots, photoUrl, slotName } from '../../lib/incomingInspections';
 import { toKstDate } from '../../lib/kst';
 
-const slots = [1, 2, 3, 4, 5, 6, 7];
 const fit = { scale: 1, x: 0, y: 0 };
 const maxZoom = 10;
 const control = 'inline-flex h-11 min-w-11 items-center justify-center rounded-lg hover:bg-surface2 disabled:opacity-30';
@@ -148,7 +147,7 @@ function Thumbnail({ row, slot, photo, active, select }) {
     <span className="grid h-12 w-full shrink-0 place-items-center overflow-hidden rounded-md bg-surface2 text-muted sm:h-14 sm:w-16">
       {photo && !failed
         ? <img src={photoUrl(row, photo, 'thumb')} alt="" className="h-full w-full object-cover" onError={() => setFailed(true)} />
-        : photo ? <ImageOff size={18} /> : <span className="text-xs">미등록</span>}
+        : photo ? <ImageOff size={18} /> : <span className="text-xs">{isOutsourceReturn(row) && slot===7 ? '선택' : '미등록'}</span>}
     </span>
     <span className="min-w-0 max-w-full truncate text-xs font-semibold sm:whitespace-normal sm:text-sm" title={title}>{title}</span>
   </button>;
@@ -157,6 +156,7 @@ function Thumbnail({ row, slot, photo, active, select }) {
 export default function PhotoViewer({ row, initialSlot, onClose }) {
   const dialog = useRef(null);
   const close = useRef(null);
+  const slots = photoSlots(row);
   const choices = slots.map(slot => row.photos.find(p => Number(p.slot) === slot)).filter(Boolean);
   const [slot, setSlot] = useState(Number(initialSlot));
   const photo = choices.find(p => Number(p.slot) === slot) || choices[0];
@@ -199,7 +199,7 @@ export default function PhotoViewer({ row, initialSlot, onClose }) {
     <div className="flex h-full min-h-0 flex-col pb-[env(safe-area-inset-bottom)]">
       <header className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-2 sm:gap-4 sm:px-5">
         <div className="min-w-0 flex-1">
-          <p className="truncate text-xs font-semibold text-accent">{kindName(row.kind)} · {row.date} · 사진 {choices.length}/7</p>
+          <p className="truncate text-xs font-semibold text-accent">{kindName(row.kind)} · {row.date} · 사진 {choices.length}/{slots.length}</p>
           <h2 className="truncate font-bold sm:text-lg">{[row.itemCode, row.itemName, row.lot && 'LOT ' + row.lot].filter(Boolean).join(' · ') || '수입검사 사진'}</h2>
         </div>
         {photo && <a download href={photoUrl(row, photo, 'download')}
