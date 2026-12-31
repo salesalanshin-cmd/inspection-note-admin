@@ -169,3 +169,13 @@ test('지정 주간조가 근무 시작 1시간 전에 찍은 사진도 출근 �
   assert.equal(record.estimatedClockIn,at('08:00'));
   assert.equal(record.judgmentRationale.minutes,525);
 });
+
+test('지정 주간조가 야간에만 기록한 경우 원본 근거는 남기고 출근 판정은 보류한다',()=>{
+  const r=estimate([row('21:12'),row('23:28')],{defaultShift:'day'});
+  assert.equal(r.firstSignalAt,at('21:12'));
+  assert.equal(r.judgment,'unconfirmed');
+  assert.equal(r.estimatedClockIn,null);
+  assert.equal(r.judgmentRationale.nightSignalCount,2);
+  assert.equal(r.judgmentRationale.daySignalCount,0);
+  assert.match(r.flags[0],/지정 근무조 밖/);
+});
