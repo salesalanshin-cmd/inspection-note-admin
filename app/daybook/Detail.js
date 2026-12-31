@@ -87,7 +87,7 @@ function TimelineRow({ event, date, show }) {
     <div className="min-w-[9rem] flex-1">
       <h4 className={'mb-1 text-sm font-bold ' + (downtime ? 'text-danger' : '')}>{event.title}</h4>
       {event.endAt&&['downtime','plc'].includes(event.kind)&&<div className="my-2">
-        <div className="mb-1 h-2 overflow-hidden rounded bg-slate-200"><div className="h-2 rounded bg-rose-500" style={{width:Math.min(100,Math.ceil((Date.parse(event.endAt)-Date.parse(event.at))/600000)/72*100)+'%'}}/></div>
+        <div className="mb-1 h-2 overflow-hidden rounded bg-slate-200"><div className="h-2 rounded bg-rose-500" style={{width:Math.min(100,(Date.parse(event.endAt)-Date.parse(event.at))/43200000*100)+'%'}}/></div>
         <small>{duration(Math.round((Date.parse(event.endAt)-Date.parse(event.at))/60000))}</small>
       </div>}
       {event.annotation && <p className="text-sm text-muted">{event.annotation}</p>}
@@ -96,7 +96,7 @@ function TimelineRow({ event, date, show }) {
         {event.ai && <p className={'mt-1 text-xs font-semibold ' + (event.ai.includes('불일치') ? 'text-warn' : 'text-good')}>{event.ai}</p>}
         {plc && <div className="mt-2 flex flex-wrap items-center gap-2">
           <span className="text-xs">{plc.equipment} · {plc.pending?'담당자 확인 필요':'자동 집계'}</span>
-          {(!plc.code || plc.code==='UNASSIGNED') && !plc.pending && <button className={button} onClick={() => show({ plc })}><Plus size={15} />코드 지정</button>}
+          {!plc.pending && <button className={button} onClick={() => show({ plc })}><Plus size={15} />{!plc.code || plc.code==='UNASSIGNED'?'코드 지정':'코드 수정'}</button>}
         </div>}
       </>}
     </div>

@@ -41,7 +41,7 @@ export default function StopEditor({ day, data, stop, plc, onClose, onReload }) 
   const today = formatKstISODate(new Date());
   const start = original?.start || (today === day.date ? new Date() : day.clockIn);
   const [form, setForm] = useState({
-    equipment: original?.equipment || defaultCode || '', code: stop?.code || '',
+    equipment: original?.equipment || defaultCode || '', code: stop?.code || (plc?.code!=='UNASSIGNED' && plc?.code) || '',
     start: wall(start), end: wall(original?.end), memo: stop?.memo || '',
     translation: stop?.translation || '', actor: '',
   });

@@ -79,6 +79,7 @@ export default function EquipmentChecksPage() {
   return <div className="flex min-h-0 flex-1 flex-col">
     <PageHeader eyebrow="일상" title="설비·생산조건 점검" description="회차별 사진을 확인하고 품번과 LOT별로 점검 수치를 비교합니다."
       actions={<div className="flex rounded-2xl border border-border bg-surface2 p-1">
+        {process.env.NEXT_PUBLIC_COMPANY_CODE?.trim()==='dkmetal' && <a className="rounded-xl px-3 py-2 text-sm font-semibold text-accent" href="/inspection-items">MES 기준·미등록 설비</a>}
         {['일별 회차·사진', '품번·LOT별 수치 및 추이'].map((label, i) => <button type="button" key={label}
           onClick={() => setShowReport(i === 1)} aria-pressed={showReport === (i === 1)}
           className={'rounded-xl px-3 py-2 text-sm font-semibold ' + (showReport === (i === 1) ? 'bg-accent text-white' : 'text-muted hover:bg-surface')}>

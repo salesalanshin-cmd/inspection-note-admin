@@ -9,6 +9,7 @@ import PageHeader from '../../components/PageHeader';
 import ModalShell, { ModalFooterActions } from '../../components/ModalShell';
 import records from '../../components/RecordTable.module.css';
 import { WORKER_PROCESSES } from '../../lib/constants';
+import DailyCriteria, { liveDaily } from './DailyCriteria';
 import { kindLabel } from '../../lib/inspection/adminAccess';
 import {
   createInspectionItem,
@@ -213,8 +214,8 @@ export default function InspectionItemsPage() {
   }, [process, kind, includeInactive, queryFeedback]);
 
   useEffect(() => {
-    load();
-  }, [load]);
+    if (!liveDaily || kind!=='equipment_check') load();
+  }, [load,kind]);
 
   const sorted = useMemo(
     () =>
@@ -317,12 +318,13 @@ export default function InspectionItemsPage() {
     }
   }
 
+  if (liveDaily && kind==='equipment_check') return <DailyCriteria onConditions={()=>setKind('production_condition')} />;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <PageHeader
         eyebrow="설정"
         title="점검 항목 마스터"
-        description="설비일상점검·생산조건 항목을 공정·종류별로 관리합니다. 삭제는 사용 중지로 처리합니다."
+        description={liveDaily?'생산조건은 공정별로 관리합니다. 설비일상점검 기준은 MES에서 변경해 주세요.':'설비일상점검·생산조건 항목을 공정·종류별로 관리합니다. 삭제는 사용 중지로 처리합니다.'}
         actions={
           <button type="button" className={primaryBtn} onClick={openCreate}>
             항목 추가

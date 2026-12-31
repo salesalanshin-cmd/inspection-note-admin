@@ -82,6 +82,8 @@ function signalSummary(kinds) {
   return `${countLabel}${mergeLabel}${list !== '—' ? ` · ${list}` : ''}`;
 }
 
+import { reasons,estimateLabel } from '../../lib/attendance/noteHours.js';
+
 export default function AttendancePage() {
   const [date, setDate] = useState(() => getRecentDaysRange(1).end);
   const [unmatchedNames, setUnmatchedNames] = useState(null);
@@ -883,6 +885,8 @@ function ExcelImportPreview({ planned, applying, onApply, onClose }) {
 }
 
 function AttendanceRow({ row, displayName, organization, month, saving, onSave }) {
+  const [reason,setReason]=useState('');
+  const isNote=process.env.NEXT_PUBLIC_COMPANY_CODE?.trim()==='dkmetal';
   const [judgment, setJudgment] = useState(row.judgment);
   const [shift, setShift] = useState(row.shift || 'day');
   const [clockIn, setClockIn] = useState(toLocalInput(row.estimated_clock_in));
@@ -891,6 +895,7 @@ function AttendanceRow({ row, displayName, organization, month, saving, onSave }
   const [reviewed, setReviewed] = useState(Boolean(row.reviewed));
 
   useEffect(() => {
+    setReason('');
     setJudgment(row.judgment);
     setShift(row.shift || 'day');
     setClockIn(toLocalInput(row.estimated_clock_in));
@@ -968,7 +973,11 @@ function AttendanceRow({ row, displayName, organization, month, saving, onSave }
           {row.last_signal_at ? formatExportDateTime(row.last_signal_at) : '—'}
         </div>
         <div className="mt-0.5 text-text">
+          {isNote && <div className="font-semibold text-accent">
+            근무 추정 {estimateLabel(row)} · {row.judgment_rationale?.firstKind || '—'} → {row.judgment_rationale?.lastKind || '—'}
+          </div>}
           {formatJudgmentRationaleSummary(row.judgment_rationale)}
+          {row.judgment_rationale?.corrections?.at(-1)?.reason && <div>최근 정정 · {row.judgment_rationale.corrections.at(-1).reason}</div>}
         </div>
         {row.judgment_rationale?.autoComment ? (
           <div className="mt-0.5 text-xs text-muted">{row.judgment_rationale.autoComment}</div>
@@ -991,6 +1000,10 @@ function AttendanceRow({ row, displayName, organization, month, saving, onSave }
         />
       </td>
       <td className="px-3 py-2">
+        {isNote && <select aria-label="수정 사유" className="mb-1 w-32 rounded-lg border border-border p-1 text-xs" value={reason} onChange={e=>setReason(e.target.value)}>
+          <option value="">수정 사유 선택</option>
+          {reasons.map(s=><option key={s}>{s}</option>)}
+        </select>}
         <button
           type="button"
           className={btnClass}
@@ -1004,8 +1017,9 @@ function AttendanceRow({ row, displayName, organization, month, saving, onSave }
               is_ot: isOt,
             };
             const changes = diffAttendanceFields(row, next);
+            if (isNote && changes.length && !reason) { window.alert('수정 사유를 선택해 주세요.'); return; }
             const entry = changes.length
-              ? { at: new Date().toISOString(), source: 'screen', changes }
+              ? { at: new Date().toISOString(), source: 'screen', changes,reason }
               : null;
             onSave(row, {
               ...next,

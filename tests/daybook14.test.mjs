@@ -241,7 +241,7 @@ test('a casting assignment and only a grinding scan preserve both units with no 
   assert.deepEqual([day.process,day.metrics[0].value,day.metrics[0].pieces],['주조',88.24,null]);
   assert.equal(day.metrics[0].processOutputs.find(x=>x.process==='사상').value,1800);
 });
-test('C4 inferred stop needs a unique same-shift note, verified again for code assignment',async()=>{
+test('C4 REQ19 shared shift counts for each verified operator but not for an unrelated worker',async()=>{
   const plc={id:'note',equipment_code:'DC1',start_at:time('10:00'),end_at:time('10:20'),assigned_workers:[],worker_periods:[]};
   const photo=worker_name=>({id:'shot:'+worker_name,worker_name,captured_at:time('08:30'),status:'active',
     inspection_headers:{kind:'equipment_check',equipment_code:'DC1'}});
@@ -259,9 +259,11 @@ test('C4 inferred stop needs a unique same-shift note, verified again for code a
   await saveBook(ctx,body);
   assert.equal(writes,1);
   rows.push(photo('B'));
-  const ambiguous=(await readBook(ctx,query)).days[0];
-  assert.deepEqual([ambiguous.downtimeMinutes,ambiguous.metrics[0].missingReason],[0,'assignment']);
-  await assert.rejects(saveBook(ctx,body),e=>e.status===409);
+  for (const name of ['A','B']) {
+    const shared=(await readBook(ctx,{...query,name})).days[0];
+    assert.deepEqual([shared.downtimeMinutes,shared.metrics[0].plcShots],[20,1500]);
+  }
+  await assert.rejects(saveBook(ctx,{...body,name:'C'}),e=>e.status===409);
   assert.equal(writes,1);
 });
 test('C4 ten minute threshold applies to the final assigned window, including shift boundaries',()=>{
@@ -290,4 +292,18 @@ test('C4 twenty minutes, actual worker windows, manual memo, MES priority, no du
   const extended={...days[0],events:[]};
   attachPeriods([extended],[{...note,start_at:time('09:55'),end_at:time('10:25')}],periods,new Map(),now,null,true);
   assert.equal(extended.downtimeMinutes,30);assert.equal(extended.events.length,3);
+});
+
+test('REQ19 full shift takes the photographed press before the one-minute job, counter absence is not a ratio',async()=>{
+  const sample=[284,1,480].map((count,i)=>({...periods[0],workers:i===1?['A']:[],count}));
+  const settings={casting:{periods:[...sample,{...periods[1],workers:['A']}]},codes:[{code:'FIX'}],equipment:[{code:'DC1'}]};
+  const tables={daybook_plc:[],daybook_source_events:[],inspection_photos:[
+    {id:'capture',worker_name:'A',captured_at:time('08:45'),status:'active',inspection_headers:{kind:'production_condition',equipment_code:'DC1'}}
+  ],worklog_rows:[]};
+  const ctx={companyId:'tenant',db:dbFor(null,settings,tables)};
+  const metric=(await readBook(ctx,query)).days[0].metrics[0];
+  assert.deepEqual([metric.plcShots,metric.value],[765,45]);
+  for (const part of sample) part.count=0;
+  const day=(await readBook(ctx,query)).days[0];
+  assert.deepEqual([day.metrics[0].value,day.metrics[0].missingReason,day.utilizationPct],[null,'counter',null]);
 });
